@@ -295,3 +295,5 @@ body.tactical #squadBar .sqi { flex:0 0 136px; }
 .ship-panel>.card>.ship-heading{display:flex;align-items:center;gap:14px}
 .ship-wreck{opacity:.78}.fleet-empty{padding:20px;text-align:center}
 @media(max-width:600px){.ship-thumb{width:76px;height:46px}.fleet-ship>summary{padding:9px;gap:9px}.ship-identity strong{font-size:14px}.ship-metrics{gap:3px 8px;font-size:11px}.ship-fold-body{padding:9px}.ship-fold-body .row{flex-wrap:wrap}}
+
+.family-header{display:flex;align-items:center;gap:18px;padding:12px 0}.family-crest{width:85px;height:85px;flex-shrink:0}.family-header h3{margin:0 0 7px}.family-design{display:flex;gap:25px;align-items:center}.family-design .family-crest{width:160px;height:160px}.family-design label{display:flex;align-items:center;gap:12px;margin:9px 0}.family-log{padding:9px 2px;border-bottom:1px solid var(--line);font-size:12px}.family-intro p{line-height:1.6}#mbody progress{width:100%;accent-color:#c4aa78}

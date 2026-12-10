@@ -1,3 +1,6 @@
+import {progress as familyProgress} from './families.js';
+import {pirateBases,activeBases,pirateSpawn,PIRATE_PATROL,baseActive} from './pirate-bases.js';
+import {moveHull,collidesAt} from './ship-collisions.js';
 import {announce} from './state.js';
 import { encounterLevel } from './balance.js';
 import { hasCityOffice, cityOf } from './access.js';
@@ -320,24 +323,39 @@ export function spawnEnemyShip(type, x, z, o = {}) {
   const def = ENEMY_SHIPS[type];
   if (type === 'pirate_ship') { const point = safePirateSpawn(x, z, def.len); if (!point) return null; x = point.x; z = point.z; }
   const s = { id: nid(), type, def, x, z, ry: 0, hp: def.hp * (1 + (o.lvl || 1) * 0.04), maxHp: def.hp * (1 + (o.lvl || 1) * 0.04), speed: 0, raid: o.raid || null, land: o.land || null, target: o.target || null, lvl: o.lvl || 4, landed: false, elephant: !!o.elephant, officer: !!o.officer, crewN: o.crewN || 3, born: now(), mode: o.mode || 'raid', until: now() + (o.life || 1500), shotAt: 0 };
+  if(collidesAt(s)){let found=false;for(let r=8;r<=96&&!found;r+=8)for(let k=0;k<16;k++){const a=k*Math.PI/8,px=x+Math.sin(a)*r,pz=z+Math.cos(a)*r;if(!WG.shipOk(px,pz)||type==='pirate_ship'&&!pirateWater(px,pz,def.len/2+4))continue;const candidate={...s,x:px,z:pz};if(!collidesAt(candidate)){s.x=px;s.z=pz;found=true;break;}}if(!found)return null;}
   G.eships.set(s.id, s);
   return s;
 }
 export function pirateEventActive(){return (W().events||[]).some(e=>e.kind==='pirates'&&e.until>now());}
 export function pirateAttack(){
- const w=W();if(!pirateEventActive())w.events.push({id:nid(),kind:'pirates',title:'Пираты',text:'Восемь пиратских патрулей охотятся за кораблями; дальность преследования увеличена.',until:now()+600});
+ const w=W();if(!pirateEventActive())w.events.push({id:nid(),kind:'pirates',title:'Пираты',text:'Пиратские базы усилили патрули; дальность преследования увеличена.',until:now()+600});
  piratePatrolTick();G.dirtyWorld=true;log('🏴 Пиратский флот усилился. В море опаснее, у причалов безопасно.','bad');
 }
 export function piratePatrolTick(){
+ const bases=pirateBases();
+ if(bases.length){
+  const active=activeBases(),limit=pirateEventActive()?3:2;
+  for(const s of G.eships.values())if(s.type==='pirate_ship'&&s.base&&!active.some(b=>b.id===s.base)){s.mode='flee';s.prey=null;s.until=Math.min(s.until,now()+30);}
+  for(const base of active){
+   const present=[...G.eships.values()].filter(s=>s.type==='pirate_ship'&&s.base===base.id&&s.mode!=='flee');
+   for(let i=present.length;i<limit;i++){
+    const point=pirateSpawn(base,i);if(!point)continue;
+    const s=spawnEnemyShip('pirate_ship',point.x,point.z,{mode:'hunt',lvl:encounterLevel(1),life:1800});if(!s)continue;
+    s.base=base.id;s.ambient=true;s.patrol={x:point.x,z:point.z};s.patrolAngle=point.a;s.patrolIndex=i+(base.island==='pirate_east'?3:0);s.ry=point.a;
+   }
+  }
+  return;
+ }
  const event=pirateEventActive(),target=event?8:3,existing=[...G.eships.values()].filter(s=>s.type==='pirate_ship');
  for(const s of existing)if(s.ambient&&!s.boarded){s.until=now()+900;if(!event&&s.eventBonus){s.until=now()+60;s.eventBonus=false;s.ambient=false;s.mode='flee';}}
  let count=existing.filter(s=>s.mode!=='flee').length;
  for(let k=0;count<target&&k<240;k++){
   const c=G.world.cities[k%G.world.cities.length],a=k*2.399,r=c.R+180+(k%7)*60,x=c.x+Math.sin(a)*r,z=c.z+Math.cos(a)*r;
   if(!WG.shipOk(x,z)||WG.terrainHeight(x,z)>-4||WG.waterEdgeDist(x,z)<35||WG.portOverlap(x,z,100,W().buildings.filter(b=>b.type==='portus'))||existing.some(s=>Math.hypot(s.x-x,s.z-z)<160)||[...G.players.values()].some(p=>dist(p,{x,z})<100))continue;
-  const e=spawnEnemyShip('pirate_ship',x,z,{mode:'hunt',lvl:encounterLevel(1),life:900});e.ambient=true;e.eventBonus=count>=3;e.patrol={x,z};e.patrolAngle=a;e.ry=a;existing.push(e);count++;
+  const e=spawnEnemyShip('pirate_ship',x,z,{mode:'hunt',lvl:encounterLevel(1),life:900});if(!e)continue;e.ambient=true;e.eventBonus=count>=3;e.patrol={x,z};e.patrolAngle=a;e.ry=a;existing.push(e);count++;
  }
-}
+ }
 // прямая по воде между точками (последние `skip` метров до цели не проверяем — там причал или берег высадки)
 function seaClear(ax, az, bx, bz, skip = 0) { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(Math.max(0, L - skip) / 12); for (let i = 1; i <= n; i++) { const k = Math.min(1, (i * 12) / (L || 1)); if (!WG.shipOk(ax + (bx - ax) * k, az + (bz - az) * k)) return false; } return true; }
 export function updateEnemyShips(dt) {
@@ -348,8 +366,9 @@ export function updateEnemyShips(dt) {
     if (pirate && inHarborZone(s.x, s.z, def.len / 2 + 4)) {
       const point = safePirateSpawn(s.x, s.z, def.len);
       if (!point) { G.eships.delete(s.id); continue; }
-      s.x = point.x; s.z = point.z; s.speed = 0; s.path = null; s.prey = null;
+      const relocated={...s,x:point.x,z:point.z};if(collidesAt(relocated)){G.eships.delete(s.id);continue;}s.x = point.x; s.z = point.z; s.speed = 0; s.path = null; s.prey = null;
     }
+    const beforeHull={x:s.x,z:s.z,ry:s.ry};
     if (s.boarded) { s.speed = 0; continue; } // сцеплен абордажным мостиком
     let tx = null, tz = null;
     if (s.mode === 'raid' && !s.landed && s.land) { tx = s.land.x; tz = s.land.z; }
@@ -360,7 +379,8 @@ export function updateEnemyShips(dt) {
       s.prey=best?.id||null;
       if(best){tx=best.x;tz=best.z;if(bd<def.len&&t-(s.ramT||0)>(aggressive?2:3)){s.ramT=t;best.hp-=aggressive?45:30;fx({kind:'ram',x:best.x,z:best.z});for(const q of riders(best))send(q,{type:'log',text:'Пираты таранят ваш корабль!',kind:'bad'});}}
       else if(s.ambient){
-       if(!s.waypoint||dist(s,s.waypoint)<35){for(let i=0;i<16;i++){s.patrolAngle+=.7;const x=s.patrol.x+Math.sin(s.patrolAngle)*220,z=s.patrol.z+Math.cos(s.patrolAngle)*220;if(pirateWater(x,z,def.len/2)&&WG.waterEdgeDist(x,z)>35&&!WG.portOverlap(x,z,65,ports)){s.waypoint={x,z};break;}}}
+       if(s.base&&(!s.waypoint||dist(s,s.waypoint)<35)){for(let i=0;i<PIRATE_PATROL.length;i++){s.patrolIndex=((s.patrolIndex||0)+1)%PIRATE_PATROL.length;const p=PIRATE_PATROL[s.patrolIndex];if(pirateWater(p.x,p.z,def.len)){s.waypoint={...p};break;}}}
+       if(!s.base&&(!s.waypoint||dist(s,s.waypoint)<35)){for(let i=0;i<16;i++){s.patrolAngle+=.7;const x=s.patrol.x+Math.sin(s.patrolAngle)*220,z=s.patrol.z+Math.cos(s.patrolAngle)*220;if(pirateWater(x,z,def.len/2)&&WG.waterEdgeDist(x,z)>35&&!WG.portOverlap(x,z,65,ports)){s.waypoint={x,z};break;}}}
        if(s.waypoint){tx=s.waypoint.x;tz=s.waypoint.z;}
       }
     }
@@ -395,10 +415,11 @@ export function updateEnemyShips(dt) {
     } else s.speed = Math.max(0, s.speed - dt);
     const nx = s.x + Math.sin(s.ry) * s.speed * dt, nz = s.z + Math.cos(s.ry) * s.speed * dt;
     const bow = def.len / 2;
-    if ((!pirate || pirateWater(nx, nz, def.len)) && WG.shipOk(nx, nz) && WG.shipOk(nx + Math.sin(s.ry) * bow, nz + Math.cos(s.ry) * bow) && WG.waterEdgeDist(nx + Math.sin(s.ry) * bow, nz + Math.cos(s.ry) * bow) > 6) { s.x = nx; s.z = nz; }
+    if ((!pirate || pirateWater(nx, nz, def.len)) && WG.shipOk(nx, nz) && WG.shipOk(nx + Math.sin(s.ry) * bow, nz + Math.cos(s.ry) * bow) && WG.waterEdgeDist(nx + Math.sin(s.ry) * bow, nz + Math.cos(s.ry) * bow) > 6) {s.x=nx;s.z=nz;}
     else { s.ry += 0.9 * dt * (s.id % 2 ? 1 : -1) * 3; s.speed *= 0.6; s.pathTry = 0; if (s.mode === 'raid' && !s.landed && Math.hypot(s.land.x - s.x, s.land.z - s.z) < 150) landCrew(s); }
+    const proposedHull={x:s.x,z:s.z,ry:s.ry};Object.assign(s,beforeHull);const hullStep=moveHull(s,proposedHull);if(hullStep.blocked){s.speed=0;s.pathTry=0;}
     // стрелки на борту
-    if (t > s.shotAt) {
+    if (s.mode!=='flee'&&t > s.shotAt) {
       s.shotAt = t + 2.2;
       for (const p of G.players.values()) if (p.alive && !p.inst && (!pirate || !inHarborZone(p.x, p.z)) && dist(p, s) < 35) { shoot({ x: s.x, z: s.z, y: 3, kind: s.type === 'pirate_ship' ? 'stone' : 'arrow', owner: -s.id, side: 'enemy', dmg: 9 + s.lvl, target: p }); break; }
     }
@@ -503,6 +524,7 @@ export function acceptQuest(p, qid) {
 export function dropQuest(p, qid) { p.char.quests = p.char.quests.filter((x) => x.id !== qid); p.dirtyChar = true; }
 export function questHook(p, ev, d) {
   const c = p.char; if (!c) return;
+  familyProgress(p,ev,d);
   let changed = false;
   for (const q of c.quests) {
     let add = 0;

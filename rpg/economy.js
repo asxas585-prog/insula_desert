@@ -1,3 +1,4 @@
+import {moveHull} from './ship-collisions.js';
 import {announce} from './state.js';
 import { overlaps } from '../public/rpg/footprints.js';
 import { baseSalePrice, purchasePrice } from '../public/rpg/pricing.js';
@@ -24,7 +25,7 @@ export function gatherPose(p,m){
  if(m.active===false){p.gathering=null;return;}
  const n=G.nodeById.get(m.id|0);if(!n||!p.alive||p.ship||p.inst||p.char.carry||p.char.tunaCarry||dist(p,n)>5.5||nodeAmt(n)<=0)return;
  if(n.tool==='axe'&&!hasTool(p.char,'chop')||n.tool==='pick'&&!hasTool(p.char,'mine'))return;
- p.ranged=null;p.gathering={tool:n.tool,node:n.id,until:now()+1.5};
+ p.ranged=null;p.gathering={tool:n.tool||'hands',node:n.id,until:now()+1.5};
  p.lastAtk={t:now(),kind:n.tool==='pick'?'tool':n.tool==='axe'?'axe':'fist',combo:0};
 }
 export function gather(p, id) {
@@ -37,11 +38,12 @@ export function gather(p, id) {
   if (n.tool === 'axe' && !hasTool(c, 'chop')) return send(p, { type: 'log', text: 'Нужен топор.', kind: 'warn' });
   if (n.tool === 'pick' && !hasTool(c, 'mine')) return send(p, { type: 'log', text: 'Нужна кирка.', kind: 'warn' });
   const yieldN = 1 + (Math.random() < Math.min(0.75, c.level * 0.02 + (c.stats.str || 0) * 0.01 + D.specOf(c, 'gath') * 0.08) ? 1 : 0);
-  const got = addRes(c, n.res, D.specTop(c, 'gath') && Math.random() < 0.25 ? yieldN * 3 : yieldN);
+  const got = addRes(c, n.res, Math.min(a,D.specTop(c, 'gath') && Math.random() < 0.25 ? yieldN * 3 : yieldN));
   if (!got) return send(p, { type: 'log', text: 'Сумка полна. Продайте или сдайте ресурсы на склад.', kind: 'warn' });
+  gatherPose(p,{id:n.id});
   p.gatherReady = t + 1.1;
-  const left = a - 1;
-  G.W.nodes[n.id] = { a: left, t: left <= 0 ? t + CFG.nodeRespawn * rand(0.8, 1.6) : (G.W.nodes[n.id]?.t || 0) };
+  const left = a - got;
+  G.W.nodes[n.id] = { a: left, t: left <= 0 ? t + CFG.nodeRespawn * rand(0.8, 1.6) : t };
   broadcast({ type: 'node', id: n.id, a: left });
   c.stats2.gathered += got;
   grantXp(p, 1.5);
@@ -52,9 +54,10 @@ export function gather(p, id) {
 export function nodesRespawn() {
   const t = now();
   for (const [id, s] of Object.entries(G.W.nodes)) {
+    if(s.a>0&&!s.t)s.t=t;
     if (s.t === -1) continue; // вырублено под постройку
     if (s.a <= 0 && s.t && t > s.t) { delete G.W.nodes[id]; const n = G.nodeById.get(Number(id)); if (n) broadcast({ type: 'node', id: n.id, a: n.max }); }
-    else if (s.a > 0 && s.a < (G.nodeById.get(Number(id))?.max || 0) && (!s.t || t > s.t + 600)) { delete G.W.nodes[id]; }
+    else if (s.a > 0 && s.a < (G.nodeById.get(Number(id))?.max || 0) && (s.t && t > s.t + 600)) { delete G.W.nodes[id]; const n=G.nodeById.get(Number(id));if(n)broadcast({type:'node',id:n.id,a:n.max}); }
   }
 }
 
@@ -746,13 +749,27 @@ export function updateShips(dt) {
     const inp = h ? h.helmIn : { f: 0, t: 0 };
     const target = inp.f * def.speed * (1 + 0.08 * ((s.up && s.up.sail) || 0)) * (h ? 1 + D.specOf(h.char, 'sail') * 0.04 : 1) * pharos * (storm ? 0.8 : 1) * (inp.f < 0 ? 0.35 : 1);
     s.speed += Math.sign(target - s.speed) * Math.min(Math.abs(target - s.speed), (target === 0 ? 1.2 : 2.2) * dt);
+    const oldAngle=s.ry;
     if(!s.berth)s.ry += inp.t * def.turn * dt * Math.min(1, Math.abs(s.speed) / 3 + 0.25) * (s.speed < 0 ? -1 : 1);
+    {const angle=s.ry;s.ry=oldAngle;moveHull(s,{x:s.x,z:s.z,ry:angle});}
     if (Math.abs(s.speed) > 0.01) {
       const nx = s.x + Math.sin(s.ry) * s.speed * dt, nz = s.z + Math.cos(s.ry) * s.speed * dt;
       const bow = def.len / 2 * Math.sign(s.speed || 1);
       const bx = nx + Math.sin(s.ry) * bow, bz = nz + Math.cos(s.ry) * bow;
       const riverBlock = s.type !== 'scapha' && WG.waterEdgeDist(bx, bz) < 6; // по рекам и озёрам — только лодки
-      if (!riverBlock && WG.shipOk(nx, nz) && WG.shipOk(bx, bz)) { s.x = nx; s.z = nz; }
+      if (!riverBlock && WG.shipOk(nx, nz) && WG.shipOk(bx, bz)) {
+        const impact=s.speed,step=moveHull(s,{x:nx,z:nz,ry:s.ry});
+        if(step.blocked){
+          const other=step.hit;
+          if(def.ram&&impact>5&&h&&now()-(s.ramT||0)>2){
+            s.ramT=now();const damage=def.ram*(1+.4*(s.up?.ram||0))*impact/def.speed;
+            if(G.eships.get(other.id)===other)hitEnemyShipFn(other,damage,h);
+            else if(other.owner!==s.owner&&!other.berth){other.hp=Math.max(0,other.hp-damage*.6);G.dirtyWorld=true;}
+            fx({kind:'ram',x:s.x,z:s.z});
+          }
+          s.speed=0;
+        }
+      }
       else {
         if (riverBlock && !s.riverWarn) { s.riverWarn = true; for (const q of rs) send(q, { type: 'log', text: 'Река слишком узкая для большого корабля — по рекам ходят только лодки.', kind: 'warn' }); setTimeout(() => { s.riverWarn = false; }, 8000); }
         if (Math.abs(s.speed) > 5 && !riverBlock) { if (!(h && D.specTop(h.char, 'sail'))) s.hp -= Math.abs(s.speed) * 4; fx({ kind: 'crash', x: s.x, z: s.z }); for (const q of rs) send(q, { type: 'log', text: 'Корабль сел на мель!', kind: 'bad' }); }

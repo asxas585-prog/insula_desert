@@ -105,7 +105,7 @@ export function armyMsg(p, m) {
 export function cancelOrders(p) { const c = p.char; for (const sq of c.squads || []) if (sq.mode !== 'home') { sq.mode = 'follow'; sq.tgt = null; } p.dirtyChar = true; say(p, '⚔ Приказы отменены: все отряды идут за вами.', 'info'); }
 const nearMilitary = (p, c) => { const pr = praetorium(c); if (pr && dist(p, pr) < 40) return true; return G.W.buildings.some((b) => (b.type === 'armamentarium' || b.type === 'castra') && b.built && !b.enemy && dist(p, b) < 30); };
 // враг для отряда: налётчики, пираты, Карфаген, варвары, разбойники; на Поле Марса — чужая команда
-function isFoe(t, c) { if (t.team) { const pl = plOf(c.id); return !!(pl && pl.war && t.war === pl.war.lid && t.team !== pl.war.team); } if (t.squad) return false; return ['barbarian', 'pirate', 'punic', 'robber', 'beast', 'syr'].includes(t.faction) || (t.def && t.def.faction !== 'rome' && t.def.faction !== 'prey'); }
+function isFoe(t, c) { if(t.familyAttack)return t.familyAttack===c.familyId; if (t.team) { const pl = plOf(c.id); return !!(pl && pl.war && t.war === pl.war.lid && t.team !== pl.war.team); } if (t.squad) return false; return ['barbarian', 'pirate', 'punic', 'robber', 'beast', 'syr'].includes(t.faction) || (t.def && t.def.faction !== 'rome' && t.def.faction !== 'prey'); }
 function avgPos(sq) { const l = aliveOf(sq.live).map((id) => G.mobs.get(id)); if (!l.length) return { x: 0, z: 0 }; return { x: l.reduce((a, m) => a + m.x, 0) / l.length, z: l.reduce((a, m) => a + m.z, 0) / l.length }; }
 function spawnSquad(p, sq) {
   const n = sqSize(sq), level = troopLevel(p.char, sq); sq.live = [];

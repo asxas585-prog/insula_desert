@@ -1244,7 +1244,7 @@ export function setGear(h, gear = {}) {
     if (o.parent) o.parent.remove(o);
   }
   u._gearObjs = [];
-  u.gear = {}; u.torchFlame = null; u.torchLight = null;
+  u.gear = {}; u.torchFlame = null; u.torchLight = null;u.heldTorch=null;
   const q = gear.q | 0;
   const attach = (par, obj) => { if (!obj || !par) return obj; par.add(obj); u._gearObjs.push(obj); return obj; };
   // одежда по умолчанию
@@ -1258,13 +1258,13 @@ export function setGear(h, gear = {}) {
     if (w) {
       attach(LEFT_WEAPON.has(gear.weapon) ? u.handL : u.handR, w);
       u.gear.weapon = w;
-      if (gear.weapon === 'torch') { u.torchFlame = w.userData.flame; u.torchLight = w.userData.light; }
+      if (gear.weapon === 'torch') { u.torchFlame = w.userData.flame; u.torchLight = w.userData.light;u.heldTorch=w; }
     }
   }
   u._torchL = false;
   if (gear.torch && gear.weapon !== 'torch' && !LEFT_WEAPON.has(gear.weapon)) { // факел в левой руке вместо щита
     const tw = buildWeapon('torch', 0);
-    if (tw) { attach(u.handL, tw); u._torchL = true; u.torchFlame = tw.userData.flame; u.torchLight = tw.userData.light; }
+    if (tw) { attach(u.handL, tw); u._torchL = true;u.heldTorch=tw; u.torchFlame = tw.userData.flame; u.torchLight = tw.userData.light; }
   } else if (gear.offhand) {
     const s = buildShield(gear.offhand, q);
     if (s) { const wrap = new THREE.Group(); wrap.rotation.x = HPI; wrap.position.set(0.035, -0.02, 0); wrap.add(s); attach(u.handL, wrap); u.gear.offhand = wrap; }
@@ -1643,6 +1643,10 @@ export function animateHuman(h, dt, s = {}) {
   // плащ, факел, леска
   if (u.cape) u.cape.rotation.x = clamp(cape, 0, 1.0);
   if (u.gear.cloak) u.gear.cloak.rotation.x = clamp(cape, 0, 1.0);
+  if(u.heldTorch?.parent){
+    // Hand bones point down at rest; cancel their rotation for an upright torch.
+    u.heldTorch.parent.updateWorldMatrix(true,false);u.heldTorch.parent.getWorldQuaternion(_q1);h.getWorldQuaternion(_q2);u.heldTorch.quaternion.copy(_q1.invert().multiply(_q2));
+  }
   if (u.torchFlame) {
     const fl = 1 + Math.sin(t * 17) * 0.12 + Math.sin(t * 29.3) * 0.08;
     u.torchFlame.scale.set(1 + (fl - 1) * 0.5, fl, 1 + (fl - 1) * 0.5);
@@ -3705,7 +3709,7 @@ export function makeShip(type) {
     P(so, rbox(0.06, 1.3, 0.5, 0.02), woodD, 0, -2.9, -0.05);
   }
   // мачта, рей, парус
-  let sail = null;
+  let sail = null,sailSurface=null;const sailSurfaces=[],sailEmblems=[];
   if (c.sail) {
     const mz = c.mast;
     P(rock, cyl(0.12, 0.16, c.mastH, 8), woodD, 0, c.deckY + c.mastH / 2, mz);
@@ -3714,7 +3718,7 @@ export function makeShip(type) {
     P(yard, cyl(0.07, 0.07, c.sail[0] + 0.8, 6), woodD, 0, 0, 0, 0, 0, HPI);
     sail = grp(yard, 0, -0.05, 0.05);
     const sm = M(c.sailCol, { side: THREE.DoubleSide });
-    P(sail, sailGeo(c.sail[0], c.sail[1], c.sail[0] * 0.08), sm).receiveShadow = false;
+    sailSurface=P(sail, sailGeo(c.sail[0], c.sail[1], c.sail[0] * 0.08), sm);sailSurface.receiveShadow=false;sailSurfaces.push(sailSurface);
     // гитовы (вертикальные снасти) и швы
     for (let i = -3; i <= 3; i++) P(sail, box(0.02, c.sail[1], 0.02), M(darker(c.sailCol, 0.75)), (i * c.sail[0]) / 7.5, -c.sail[1] / 2, c.sail[0] * 0.08 * (1 - Math.pow((i / 3.75), 2)) * 0.8 + 0.02);
     if (c.patched) for (let i = 0; i < 4; i++) P(sail, box(1.0 + (i % 2) * 0.5, 0.8, 0.02), M([0x5a2a1a, 0x2a2018, 0x4a3a2a, 0x6a2a1a][i]), -2 + i * 1.3, -1.2 - (i % 3) * 1.1, 0.25);
@@ -3723,7 +3727,7 @@ export function makeShip(type) {
       P(sail, extr('tanitSail', [[-1.1, -1.6], [1.1, -1.6], [0, 0.5]], 0.02, 0), em, 0, -c.sail[1] * 0.62, c.sail[0] * 0.08 + 0.04);
       P(sail, box(2.6, 0.25, 0.03), em, 0, -c.sail[1] * 0.62 + 0.75, c.sail[0] * 0.08 + 0.05);
       P(sail, cyl(0.5, 0.5, 0.03, 16), em, 0, -c.sail[1] * 0.62 + 1.6, c.sail[0] * 0.08 + 0.05, HPI);
-    } else if (type === 'trireme' || c.stripe) { for (let i = 0; i < 2; i++) P(sail, box(c.sail[0] * 0.98, 0.35, 0.03), M(c.stripe || 0x9a2a22, { side: THREE.DoubleSide }), 0, -c.sail[1] * (0.25 + i * 0.5), c.sail[0] * 0.08 * 0.85 + 0.03); }
+    } else if (type === 'trireme' || c.stripe) { for (let i = 0; i < 2; i++) sailEmblems.push(P(sail, box(c.sail[0] * 0.98, 0.35, 0.03), M(c.stripe || 0x9a2a22, { side: THREE.DoubleSide }), 0, -c.sail[1] * (0.25 + i * 0.5), c.sail[0] * 0.08 * 0.85 + 0.03)); }
     // ванты и штаги
     rope(rock, [0, c.deckY + c.mastH - 0.4, mz], [0, f.sheer(bowZ), bowZ - 0.3], 0.018);
     rope(rock, [0, c.deckY + c.mastH - 0.4, mz], [0, f.sheer(sternZ) + 0.2, sternZ + 1.0], 0.018);
@@ -3733,7 +3737,7 @@ export function makeShip(type) {
       const ar = grp(rock, 0, f.sheer(bowZ - 1), bowZ - 1.0, 0.9);
       P(ar, cyl(0.07, 0.08, 4, 6), woodD, 0, 2, 0);
       const ay = grp(ar, 0, 3.6, 0.1, -0.9); P(ay, cyl(0.04, 0.04, 2.6, 5), woodD, 0, 0, 0, 0, 0, HPI);
-      P(ay, sailGeo(2.4, 1.8, 0.2), M(c.sailCol, { side: THREE.DoubleSide }), 0, -0.02, 0.04);
+      sailSurfaces.push(P(ay, sailGeo(2.4, 1.8, 0.2), M(c.sailCol, { side: THREE.DoubleSide }), 0, -0.02, 0.04));
     }
   }
   // кормовая надстройка / рубка у корбиты, груз
@@ -3791,7 +3795,7 @@ export function makeShip(type) {
     ({ cg: catapult, arm: catapultArm } = onager(rock, 0, c.deckY + 0.21, cz));
   }
   const oarBatches=batchOars(rock,oars);
-  g.userData = { oarBatches, oars, sail, seats, hull, rock, type, len: c.L, deckY: c.deckY, catapult, catapultArm, catapultRest: ONAGER_REST, catapultFired: ONAGER_FIRED };
+  g.userData = { oarBatches, oars, sail,sailSurface,sailSurfaces,sailEmblems, seats, hull, rock, type, len: c.L, deckY: c.deckY, catapult, catapultArm, catapultRest: ONAGER_REST, catapultFired: ONAGER_FIRED };
   return g;
 }
 const ONAGER_REST = -1.35, ONAGER_FIRED = 0.17;

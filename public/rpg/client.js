@@ -1,3 +1,5 @@
+import {applyFamilyCape,applyFamilySail,familyBanner} from './heraldry.js';
+import {makeSeabirds} from './seabirds.js';
 import { rememberAuthenticated } from './login.js';
 import {pushMotion,sampleMotion} from './motion.js';
 import {RANGED,rangedProfile} from './ranged.js';
@@ -113,6 +115,7 @@ function applyLook(o, l) {
     cr.position.set(0, 0.72, 0.42); o.add(cr); o.userData._crate = cr; o.userData._carry = true;
   } else o.userData._carry = false;
   MD.setGear(o, { weapon: l.carry || l.tuna ? null : l.weapon ? l.weapon[0] : null, q: l.weapon ? l.weapon[1] : 0, offhand: l.offhand ? l.offhand[0] : null, head: l.head ? l.head[0] : null, body: l.body ? l.body[0] : null, legs: l.legs ? l.legs[0] : null, torch: !!l.torch });
+  applyFamilyCape(o,l.family);
 }
 const ATK_DUR = { blade: 0.6, knife: 0.42, axe: 0.95, spear: 0.72, bow: 0.85, throw: 0.9, tool: 0.85, fist: 0.45, rod: 1.0, torch: 0.6, trident: 0.72 };
 const wKind = (k) => (k && GEAR[k] ? GEAR[k].kind : k === 'falx' || k === 'sica' || k === 'falcata' || k === 'khopesh' ? 'blade' : k === 'sling' ? 'throw' : k === 'trident' ? 'trident' : 'fist');
@@ -159,7 +162,7 @@ async function onWelcome(m) {
   setLoad('Точки интереса…', 0.85); await new Promise((r) => setTimeout(r, 10));
   buildPois(); buildWreckDecks();buildChests();
   setLoad('Города, дороги и акведуки…', 0.92); await new Promise((r) => setTimeout(r, 10));
-  buildCities(); buildResearch();
+  buildCities(); buildResearch();syncFamilyFlags();
   UI.buildMapBase(W);
   setLoad('Почти готово…', 0.97); await new Promise((r) => setTimeout(r, 10));
   for (const b of S.blds) syncBuilding(b);
@@ -175,7 +178,7 @@ function onMsg(m) {
     case 'welcome': onWelcome(m); break;
     case 's': onState(m); break;
     case 'char': { const war=S.char?.war?.lid; S.char = m.c; if(war!==S.char?.war?.lid) {clearTacticalSelection(); if(!S.char?.war && RTS.on)toggleRts();} else {const valid=new Set(barSquads().map(q=>q.id));S.selectedSquads=(S.selectedSquads||[]).filter(id=>valid.has(id));S.selSquad=S.selectedSquads[0]||null;} UI.syncTp(m.c.tpLeft); UI.onChar(); break; }
-    case 'world': S.world = m; for (const e of m.events || []) if (e.left != null) e._end = performance.now() / 1000 + e.left; syncGates(); UI.onWorld(); syncSuburbs(); break;
+    case 'world': S.world = m; syncFamilyFlags(); for (const e of m.events || []) if (e.left != null) e._end = performance.now() / 1000 + e.left; syncGates(); UI.onWorld(); syncSuburbs(); break;
     case 'blds': S.blds = m.list; WG.setCityRoadCells(S.blds); syncGuildFootprints(); if (S.started) syncBuildings(); UI.onBlds(); break;
     case 'roster': S.roster = new Map(m.list.map((q) => [q.id, q])); for (const [id, o] of players) if (!S.roster.has(id)) { scene.remove(o.obj); players.delete(id); } UI.syncPvp(); for (const [id, o] of players) { const q = S.roster.get(id); if (o.lbl && q && o.lbl.userData.pvp !== !!q.pvp) { o.lbl.userData.pvp = !!q.pvp; if (o.lbl.material && o.lbl.material.color) o.lbl.material.color.set(q.pvp ? 0xff7060 : 0xffffff); } } break;
     case 'log': UI.addLog(esc(m.text), m.kind); break;
@@ -268,7 +271,7 @@ function lowest(x, z, r) { let lo = WG.terrainHeight(x, z); for (let i = 0; i < 
 function updateNode(id) {
   const n = nodeById.get(id); if (!n || !n.im) return;
   const a = S.nodes[id] ? S.nodes[id].a : n.max;
-  n.im.setMatrixAt(n.ii, a > 0 ? n.mat : _zeroM); n.im.instanceMatrix.needsUpdate = true;
+  const remaining=n.mat.clone();if(a>0)remaining.scale(new THREE.Vector3(1,.65+.35*Math.max(0,Math.min(1,a/n.max)),1));n.im.setMatrixAt(n.ii, a > 0 ? remaining : _zeroM); n.im.instanceMatrix.needsUpdate = true;
   if (a <= 0) removeNodeCollider(id); else if (TREE.has(n.kind) && !colliders.some((c) => c.node === id)) addCollider({ x: n.x, z: n.z, r: 0.45 * n.s, node: id });
 }
 function removeNodeCollider(id) { for (const [k, l] of colGrid) { const f = l.filter((c) => c.node !== id); if (f.length !== l.length) colGrid.set(k, f); } }
@@ -319,6 +322,14 @@ function buildDecor() {
 const cityObjs = [], towers = [], gateDoors = [];
 export const towerAt = (x, z) => towers.find((t) => Math.abs(x - t.x) < t.half + 0.3 && Math.abs(z - t.z) < t.half + 0.3 && (() => { const c = Math.cos(t.a), s = Math.sin(t.a), dx = x - t.x, dz = z - t.z; return Math.abs(dx * c - dz * s) < t.half && Math.abs(dx * s + dz * c) < t.half; })());
 // ворота: створки и препятствие, когда заперты
+const familyFlags=new Map();
+function syncFamilyFlags(){
+ if(!W||!S.world)return;
+ for(const C of W.cities){const f=(S.world.families||[]).find(f=>f.id===S.world.cityState[C.id]?.family),key=JSON.stringify(f?.heraldry||null),old=familyFlags.get(C.id);
+  if(old?.key===key)continue;if(old){scene.remove(old.obj);familyFlags.delete(C.id);}if(!f)continue;
+  const obj=familyBanner(f.heraldry);obj.position.set(C.x+14,WG.terrainHeight(C.x+14,C.z),C.z);scene.add(obj);familyFlags.set(C.id,{key,obj});
+ }
+}
 function syncGates() { const gs = (S.world && S.world.gates) || {}; for (const d of gateDoors) { const st = gs[d.city], shut = !!(st && st.closed && st.hp > 0); if (shut === d.shut) continue; d.shut = shut; d.obj.visible = shut; const own = 'gate_' + d.city + '_' + d.g.x.toFixed(0); if (shut) addCollider({ x: d.g.x, z: d.g.z, w: 8.4, d: 1.2, ry: d.g.a, owner: own }); else removeColliders(own); } }
 function buildCities() {
   // всё неподвижное одного города (улицы, стены, акведук, молы, флаги) склеивается в несколько общих мешей — меньше вызовов отрисовки
@@ -785,6 +796,7 @@ function syncShips(list, map, enemy) {
       map.set(id, o);
     }
     Object.assign(o, { tx: x, tz: z, tr: ry, speed, hpp });
+    if(!enemy){const info=S.world?.ships.find(s=>s.id===id),key=JSON.stringify(info?.familySail||null);if(o.familyKey!==key){applyFamilySail(o.obj,info?.familySail);o.familyKey=key;}}
     if (!enemy) { // рабы-лучники стоят на палубе
       const info = S.world && S.world.ships.find((q) => q.id === id);syncShipCrates(o,info?.crates||[]);
       const na = info && info.archers ? Math.min(8, info.archers.length) : 0, n = Math.min(14, na + ((info && info.troops) || 0));
@@ -1333,15 +1345,17 @@ const myHorseKind = () => { const c = S.char; if (!c || !c.horseOut) return null
 
 // ---------- Кадр ----------
 let me3 = null, meLook = '';
+const updateSeabirds=makeSeabirds(scene);
 let lastT = performance.now();
 const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
 let rain = null;
 function ensureMe() {
   const c = S.char; if (!c) return;
   const look = {}; for (const s of ['weapon', 'offhand', 'head', 'body', 'legs']) look[s] = c.gear[s] ? [c.gear[s].k, c.gear[s].q] : null;
-  if(holdE&&keys.KeyE){const n=nodeById.get(holdE.id);if(n?.tool){look.weapon=[n.tool==='pick'?'pick':'axe',0];look.offhand=null;}}
-  if(rangedHold?.kind==='pilum'||myAtk?.kind==='throw'&&performance.now()/1000-myAtk.t<.9){look.weapon=['pilum',0];look.offhand=null;}
-  if (c.torch) look.torch = 1;
+  if(holdE&&keys.KeyE){const n=nodeById.get(holdE.id);look.weapon=n?.tool?[n.tool==='pick'?'pick':'axe',0]:null;look.offhand=null;look.torch=0;}
+  if(!(holdE&&keys.KeyE)&&(rangedHold?.kind==='pilum'||myAtk?.kind==='throw'&&performance.now()/1000-myAtk.t<.9)){look.weapon=['pilum',0];look.offhand=null;}
+  if (c.torch&&!(holdE&&keys.KeyE)) look.torch = 1;
+  look.family=c.familyLook;
   if(c.tunaCarry)look.tuna=c.tunaCarry.kg;
   if (c.carry) look.carry = D.CRATES[c.carry] ? D.CRATES[c.carry].grade : 1;
   const key = lookKey(look) + c.color;
@@ -1477,6 +1491,7 @@ function loop() {
   if(nowMs>=tagsNext){updateSquadTags();tagsNext=nowMs+100;}
   updateCull(dt);
   updateEnvironment(dt, t);
+  updateSeabirds(dt,t,S.me,WG.terrainHeight,!!S.inst);
   updateCamera(dt, t);
   updateTactical(); updateLandOverlay(); updateDestination();
   R.updateTerrainLod(camera.position.x, camera.position.z);

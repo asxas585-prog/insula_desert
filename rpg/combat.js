@@ -1,3 +1,4 @@
+import {FAMILY} from '../public/rpg/family-rules.js';
 import {announce} from './state.js';
 import {prepareProjectileObstacles,projectileBlocked} from './projectiles.js';
 import { RANGED, rangedProfile } from '../public/rpg/ranged.js';
@@ -58,7 +59,9 @@ export function spawnMob(type, x, z, opts = {}) {
   G.mobs.set(m.id, m);
   return m;
 }
-const isHostile = (m) => D.HOSTILE.has(m.faction);
+const isHostile = m => !!m.familyAttack||D.HOSTILE.has(m.faction);
+const familySide=e=>e?.char?.familyId||G.chars[e?.squad?.owner||e?.owner]?.familyId;
+export const familyCombatAllowed=(a,b)=>a?.familyAttack?familySide(b)===a.familyAttack:b?.familyAttack?familySide(a)===b.familyAttack:true;
 const inWater = (x, z) => WG.terrainHeight(x, z) < -0.6;
 
 function mobGround(m, x, z) {
@@ -130,7 +133,7 @@ function separate(list) { // расталкивание по сетке 2 м (н
   }
 }
 const engagement=new Map();
-export function canEngage(m,target){const set=engagement.get(target.id);return !set||set.has(m.id)||set.size<2;}
+export function canEngage(m,target){if(!familyCombatAllowed(m,target))return false;const set=engagement.get(target.id);return !set||set.has(m.id)||set.size<2;}
 function reserveEngagement(m,target){if(!canEngage(m,target))return false;let set=engagement.get(target.id);if(!set)engagement.set(target.id,set=new Set());set.add(m.id);return true;}
 function engagementTick(t){
  engagement.clear();const ordered=[...G.mobs.values()].filter(m=>m.hp>0&&m.target?.kind==='mob').sort((a,b)=>(b.state==='wind')-(a.state==='wind')||dist(a,tgtEnt(a.target)||a)-dist(b,tgtEnt(b.target)||b)||a.id-b.id);
@@ -149,6 +152,12 @@ function cachedSquadSlot(m){if(!m.squad)return null;const old=squadSlots.get(m);
 function findTarget(m) {
   let best = null, bd = m.def.aggro || 0;
   if (!bd) return null;
+  if(m.familyAttack){
+    bd=Math.max(65,bd);
+    for(const p of G.players.values())if(p.alive&&!p.inst&&familyCombatAllowed(m,p)&&dist(m,p)<bd){bd=dist(m,p);best={kind:'p',id:p.id};}
+    for(const q of nearbyTargets(m,bd))if(q.hp>0&&q.faction==='rome'&&familyCombatAllowed(m,q)&&canEngage(m,q)&&dist(m,q)<bd){bd=dist(m,q);best={kind:'mob',id:q.id};}
+    return best;
+  }
   if (m.team) { // Поле Марса: враги — только чужая сторона того же боя
     bd = Math.max(bd, 45);
     for (const q of nearbyTargets(m,bd)) if (q.hp > 0 && q.team && q.war === m.war && q.team !== m.team) { if(!canEngage(m,q))continue; const d = dist(m, q); if (d < bd) { bd = d; best = { kind: 'mob', id: q.id }; } }
@@ -358,6 +367,7 @@ export function nearestBuildingFor(m) { // ближайшее целое зда�
 
 // ---------- Урон ----------
 export function damagePlayer(p, dmg, src, opts = {}) {
+  if(src?.familyAttack&&familySide(p)!==src.familyAttack)return;
   if (!p.alive || !p.char) return;
   const t = now();
   if (p.iframe > t) { send(p, { type: 'dodged' }); return; }
@@ -402,7 +412,7 @@ export function setCombatHooks(h) { if (h.arenaKnockout) arenaKnockout = h.arena
 
 // удар по существу; by — игрок (p) или существо
 export function hitMob(m, dmg, p, byMob = null, opts = {}) {
-  if (m.hp <= 0) return;
+  if (m.hp <= 0 || !familyCombatAllowed(p||byMob,m)) return;
   if (m.def.training) {
     const hit = Math.max(1, Math.round(dmg));
     m.hp = m.maxHp; m.lastHit = now();
@@ -436,7 +446,7 @@ export function hitMob(m, dmg, p, byMob = null, opts = {}) {
 let kneelFn = () => false;
 export function setKneelFn(fn) { kneelFn = fn; }
 export function killMob(m, p) {
-  if (m.war) { m.hp = 0; m.deadAt = now(); m.state = 'dead'; fx({ kind: 'mdie', id: m.id, x: m.x, z: m.z }); return; } // Поле Марса: без добычи и пленных — награда за победу в бою
+  if (m.war||m.familyAttack) { m.hp = 0; m.deadAt = now(); m.state = 'dead'; fx({ kind: 'mdie', id: m.id, x: m.x, z: m.z }); return; } // Поле Марса и семейный штурм: награда за результат боя, без добычи и пленных с каждого возрождаемого бойца
   const kneel = !m.kneelDone && kneelFn(m, p); // поверженный враг может встать на колено — тогда его можно сделать рабом
   if (kneel) m.kneelDone = true;
   else { m.hp = 0; m.deadAt = now(); m.state = 'dead'; fx({ kind: 'mdie', id: m.id, x: m.x, z: m.z }); }
@@ -577,7 +587,7 @@ export function shoot(o) {
     ry = Math.atan2(tx - o.x, tz - o.z);
     const tt = Math.max(0.04, d / speed); vy = (((o.target.y || 0) + 1.1 - o.y) / tt) + 0.5 * g * tt;
   } else vy = Math.sin(o.pitch || 0) * speed + (o.physical?0:2);
-  const pr = { id: nid(), kind: o.kind, x: o.x, y: o.y, z: o.z, vx: Math.sin(ry) * horiz, vz: Math.cos(ry) * horiz, vy, g, owner: o.owner, side: o.side, war: o.war, dmg: o.dmg, inst: o.inst, born: now() + (o.delay || 0), life: 3 };
+  const pr = { id: nid(), kind: o.kind, x: o.x, y: o.y, z: o.z, vx: Math.sin(ry) * horiz, vz: Math.cos(ry) * horiz, vy, g, owner: o.owner, side: o.side, war: o.war, dmg: o.dmg, inst: o.inst, familyAttack:G.mobs.get(o.owner)?.familyAttack||null, born: now() + (o.delay || 0), life: 3 };
   G.proj.set(pr.id, pr);
 }
 export function projectileHits(pr, target, radius, height) {
@@ -604,7 +614,7 @@ export function updateProj(dt) {
       if (!hit) for (const p of G.players.values()) { if (!p.alive || !p.war || p.war.lid !== pr.war || p.war.team === tm) continue; if (projectileHits(pr, p, .7, 2.2)) { damagePlayer(p, pr.dmg, { x: pr.x - pr.vx * 0.1, z: pr.z - pr.vz * 0.1 }); hit = true; break; } }
     } else if (pr.side === 'ally') {
       for (const m of targets) {
-        if (m.hp <= 0 || m.inst !== pr.inst || !D.HOSTILE.has(m.faction) || m.kneel || m.war) continue;
+        if (m.hp <= 0 || m.inst !== pr.inst || !isHostile(m) || m.kneel || m.war) continue;
         if (projectileHits(pr, m, m.def.boss ? 1.8 : .9, 2.6)) { hitMob(m, pr.dmg, null, G.mobs.get(pr.owner)); hit = true; break; }
       }
     } else if (pr.side === 'player') {
@@ -627,7 +637,7 @@ export function updateProj(dt) {
       }
     } else {
       for (const p of G.players.values()) {
-        if (!p.alive || p.inst !== pr.inst) continue;
+        if (!p.alive || pr.familyAttack&&familySide(p)!==pr.familyAttack || p.inst !== pr.inst) continue;
         if (projectileHits(pr, p, .7, 2.2)) { damagePlayer(p, pr.dmg, { x: pr.x - pr.vx * 0.1, z: pr.z - pr.vz * 0.1 }); hit = true; break; }
       }
       if (!hit) for (const m of targets) {
@@ -705,7 +715,7 @@ export function populate() {
   }
   for (const camp of G.world.camps) {
     const st = W.camps[camp.id] || (W.camps[camp.id] = {});
-    if (st.destroyedAt && Date.now() / 1000 - st.destroyedAt < CFG.campRespawn) continue;
+    if (st.destroyedAt && Date.now() / 1000 - st.destroyedAt < (camp.base?FAMILY.baseRespawn:CFG.campRespawn)) continue;
     if (st.destroyedAt) { st.destroyedAt = 0; G.dirtyWorld = true; }
     if (!near(camp.x, camp.z, 300)) { if (camp.live && camp.live.length && !near(camp.x, camp.z, 400)) { for (const id of camp.live) G.mobs.delete(id); camp.live = []; camp.spawned = false; } continue; }
     if (camp.spawned) continue;
@@ -719,7 +729,8 @@ export function populate() {
     });
   }
 }
-function campCheck(camp) {
+export function campCheck(camp) {
+  if(G.W.camps[camp.id]?.destroyedAt&&now()-G.W.camps[camp.id].destroyedAt<(camp.base?FAMILY.baseRespawn:CFG.campRespawn))return;
   const alive = camp.live.filter((id) => G.mobs.has(id) && G.mobs.get(id).hp > 0);
   if (alive.length) return;
   if (camp.punic) { camp.spawned = false; camp.live = []; G.W.camps[camp.id] = { destroyedAt: now() - CFG.campRespawn + 300 }; G.W.threat = Math.max(0, G.W.threat - 6); log('⚔ Гарнизон у стен Пунийской крепости перебит! Угроза Карфагена снижена.', 'good'); G.dirtyWorld = true; return; }
@@ -728,11 +739,11 @@ function campCheck(camp) {
   for (const e of G.W.events || []) if (e.kind === 'raid' && e.live && e.camp === camp.id) { let n = 0; for (const m of [...G.mobs.values()]) if (m.src && m.src.raid === e.id && m.hp > 0) { G.mobs.delete(m.id); n++; } e.live = false; e.until = now(); G.dirtyWorld = true; if (n) log(`🏃 Узнав о разгроме лагеря, ${n} варваров бросили набег и разбежались.`, 'good'); }
   camp.spawned = false; camp.live = [];
   if (camp.pirate) { // логово пиратов разгромлено: море на время спокойно
-    G.W.pirateCalm = Date.now() / 1000 + 1800;
-    for (const e of G.eships.values()) if (e.type === 'pirate_ship') { e.mode = 'flee'; e.prey = null; e.until = now() + 60; }
+    if(!camp.base&&!G.world.camps.some(c=>c.base))G.W.pirateCalm = Date.now() / 1000 + 1800;
+    for (const e of G.eships.values()) if (e.type === 'pirate_ship'&&(camp.base?e.base===camp.id:!e.base)) { e.mode = 'flee'; e.prey = null; e.until = now() + 60; }
     dropItem(camp.x, camp.z, 'denarii', randi(150, 300)); dropItem(camp.x + 1, camp.z, 'silver', randi(2, 4)); dropItem(camp.x - 1, camp.z, 'wine', randi(2, 5));
-    log('🏴 Пиратское логово разгромлено! Полчаса пираты не посмеют выйти в море.', 'good'); chronicle('Колонисты разгромили пиратское логово');
-    for (const p of G.players.values()) if (!p.inst && dist(p, camp) < 90) { grantDig(p, 30); grantXp(p, 250); treasureFn(p, 'Пиратское логово разгромлено'); }
+    log(camp.base?'🏴 Пиратская база захвачена! Её флотилия отступает на полчаса. Вторая база продолжает действовать.':'🏴 Пиратское логово разгромлено! Заберите добычу у костра; морские патрули снаряжают островные базы.', 'good'); chronicle('Колонисты разгромили пиратское логово');
+    for (const p of G.players.values()) if (p.alive && !p.inst && dist(p, camp) < 90) { grantDig(p, 30); grantXp(p, 250); if(camp.base){p.char.quadScraps=(p.char.quadScraps||0)+4;p.dirtyChar=true;send(p,{type:'log',text:'Захвачена пиратская база: полный чертёж квадриремы (4 лоскута)! Восстановление — через 30 минут.',kind:'good'});questHook(p,'camp',{camp:camp.id});}else treasureFn(p, 'Пиратское логово разгромлено'); }
     G.dirtyWorld = true; return;
   }
   dropItem(camp.x, camp.z, 'denarii', randi(60, 140));

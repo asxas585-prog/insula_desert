@@ -885,6 +885,7 @@ export function generateWorld(seed, {legacyLayout = false} = {}) {
   });
 
   for (const isl of ISL) {
+    if(isl.kind==='pirateBase')continue;
     const main = isl.id === 'main';
     // торговец острова (назван по городу, откуда прибыл) — у берега со стороны главного острова
     if ((isl.kind === 'colony' || isl.kind === 'egypt') && isl.r >= 50) {
@@ -1082,6 +1083,11 @@ export function generateWorld(seed, {legacyLayout = false} = {}) {
       if (onRoadNet(x, z) || cityAt(x, z, 30) || STATIC_BRIDGES.some((b) => Math.hypot(b.x - x, b.z - z) < 18) || W.pois.some((q) => Math.hypot(q.x - x, q.z - z) < (q.r || 4) + 4)) continue;
       W.riverRocks.push({ x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, s: Math.round((0.9 + rnd() * 1.6) * 100) / 100 });
     }
+  }
+  if(!LEGACY_LAYOUT)for(const isl of ISL.filter(i=>i.kind==='pirateBase')){
+    const x=isl.x,z=isl.z;FLATS.push({x,z,r:25,h:2,fall:70});
+    const poi=addPoi('barb_camp',x,z,{r:22,pirate:true,name:isl.name+' — пиратская база'});
+    W.camps.push({id:'base_'+isl.id,island:isl.id,x,z,lvl:4,pirate:true,base:true,poi:poi.id});
   }
   connectArenaJunction(W);
   COAST_READY = !LEGACY_LAYOUT;

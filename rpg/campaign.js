@@ -163,7 +163,7 @@ export function followTick(m) {
 }
 // ---------- Штурм ----------
 export function assault(p, cityId) {
-  const C = cityW(cityId), st = CS(cityId); if (!C || !st || st.owner === 'rome') return;
+  const C = cityW(cityId), st = CS(cityId); if (!C || !st || st.owner === 'rome'||st.familySiege) return;
   if (Math.hypot(p.x - C.x, p.z - C.z) > C.R + 70) return send(p, { type: 'log', text: 'Подойдите к стенам города.', kind: 'warn' });
   if (st.def > 0) return send(p, { type: 'log', text: `Оборона ${C.name} ещё ${Math.round(st.def)} — сначала ослабьте город.`, kind: 'warn' });
   const R = rt(C.id); if (R.assault) return;
@@ -220,13 +220,13 @@ export function campaignTick(dt) {
   if (acc < 1) return; acc = 0;
   WG.protectEstates(G.world,G.W.cityState,G.W.buildings);
   for (const C of G.world.cities) {
-    const st = CS(C.id); if (!st || st.owner === 'rome') continue;
+    const st = CS(C.id); if (!st || st.owner === 'rome'||st.familySiege) continue;
     guardsTick(C, t); caravanTick(C, t); fleetTick(C, t); assaultTick(C, t);
   }
 }
 // для окна города и карты
 export function cityInfo() {
   const out = {};
-  for (const C of G.world.cities) { const st = CS(C.id); if (!st) continue; const R = RT.get(C.id); out[C.id] = { owner: st.owner, def: Math.round(st.def), tasks: st.tasks, spied: st.spied || {}, burnt: st.burnt || {}, assault: !!(R && R.assault), captured: st.captured, need: Object.fromEntries(['spy', 'plunder', 'caravan', 'fleet'].map((k) => [k, need(C, k)])) }; }
+  for (const C of G.world.cities) { const st = CS(C.id); if (!st) continue; const R = RT.get(C.id); out[C.id] = { owner: st.owner,family:st.family||null,familySiege:st.familySiege||null,familyProtectedUntil:st.familyProtectedUntil||0,def: Math.round(st.def), tasks: st.tasks, spied: st.spied || {}, burnt: st.burnt || {}, assault: !!(R && R.assault), captured: st.captured, need: Object.fromEntries(['spy', 'plunder', 'caravan', 'fleet'].map((k) => [k, need(C, k)])) }; }
   return out;
 }

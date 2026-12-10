@@ -1,3 +1,5 @@
+import {familyHtml} from './family-ui.js';
+import {crestSVG} from './heraldry.js';
 import {shipThumbnail,shipOverview,filterFleet,shipFolds,shipFold,foldShipBody} from './ship-cards.js';
 import { initLoginCode, rememberedLogin } from './login.js';
 import { overlaps } from './footprints.js';
@@ -25,7 +27,8 @@ const setHTML=(el,h)=>{
   if(el._h===h)return;
   const arena=el.id==='mbody'&&cur?.kind==='bld'&&S.blds.find(b=>b.id===cur.id)?.type==='amphitheatrum';
   const shipPanel=el.id==='mbody'&&(h.includes('ship-panel')||h.includes('fleet-ship'));
-  const context=(arena||shipPanel)?`${cur?.kind}:${cur?.id}:${cur?.key}:${cur?.tab}`:null,keep=!!context&&el._arenaContext===context;
+  const familyPanel=el.id==='mbody'&&cur?.kind==='family';
+  const context=(arena||shipPanel||familyPanel)?`${cur?.kind}:${cur?.id}:${cur?.key}:${cur?.tab}`:null,keep=!!context&&el._arenaContext===context;
   if(keep&&modalPointerDown)return; // A timer update must not replace a button between pointer-down and click.
   const values=keep?[...el.querySelectorAll('input[id],textarea[id],select[id]')].map(n=>({id:n.id,value:n.value,checked:n.checked})):[];
   const active=keep&&el.contains(document.activeElement)?document.activeElement:null;
@@ -158,6 +161,7 @@ export function handleKey(k) {
   if (k === 'Enter') { openChat(); return true; }
   if (k === 'Escape') { if (S.placing) { cancelPlacing(); return true; } if (anyModal()) { closeModal(); return true; } $('dialog').classList.add('hidden'); return false; }
   if (k === 'Tab' || k === 'KeyI') { toggle('inv'); return true; }
+  if (k === 'F2') { toggle('family'); return true; }
   if (k === 'KeyC') { toggle('char'); return true; }
   if (k === 'KeyJ') { toggle('journal'); return true; }
   if (k === 'KeyK') { toggle('econ'); return true; }
@@ -188,6 +192,7 @@ function tabs(list) {
   setHTML($('mtabs'), list.map(([k, n, dot]) => `<button data-tab="${k}" class="${k === cur.tab ? 'on' : ''}">${n}${dot ? ' <span class="dot">●</span>' : ''}</button>`).join(''));
 }
 let tpReady = 0;
+$('familyBtn').onclick=()=>open('family');
 $('rateBtn').onclick = (e) => { e.currentTarget.blur(); open('ratings'); };
 $('encBtn').onclick = (e) => { e.currentTarget.blur(); open('enc'); };
 $('tpBtn').onclick = (e) => { e.currentTarget.blur(); net({ type: 'tpForum' }); };
@@ -237,6 +242,20 @@ $('mbody').addEventListener('click', (e) => {
     case 'crateUnload': net({ type: 'crateUnload', sid: Number(d.sid), i: Number(d.i) }); break;
     case 'crateSell': net({ type: 'crateSell', tid: d.tid, sid: d.sid != null ? Number(d.sid) : undefined, i: d.i != null ? Number(d.i) : undefined }); break;
     case 'shipFoldAll': for(const ship of S.world.ships)shipFolds.set('fleet:'+ship.id,false); render(); break;
+    case 'familyCreate':net({type:a,name:$('fmName').value});break;
+    case 'familyAccept':net({type:a,fid:d.fid});break;
+    case 'familyInvite':net({type:a,player:Number($('fmPlayer').value)});break;
+    case 'familyLeave':if(confirm('Покинуть семью? Личные семейные монеты вернутся в общий фонд. Единственный глава распускает семью.'))net({type:a});break;
+    case 'familyKick':net({type:a,member:d.member});break;
+    case 'familyRole':if(d.role!=='leader'||confirm('Передать главенство этому участнику?'))net({type:a,member:d.member,role:d.role});break;
+    case 'familyHeraldry':familyDraft=readFamilyDesign();net({type:a,heraldry:familyDraft});break;
+    case 'familyCloak':net({type:a});break;
+    case 'familySail':net({type:a,sid:Number(d.sid),off:d.off==='1'});break;
+    case 'familyDeposit':case 'familyWithdraw':net({type:a,n:Number($('fmDen').value)});break;
+    case 'familyMint':net({type:a,n:Number($('fmMint').value)});break;
+    case 'familyAllocate':net({type:a,n:Number($('fmCoins').value),member:$('fmMember').value});break;
+    case 'familyBuy':net({type:a,k:d.k});break;
+    case 'familySiege':net({type:a,city:d.city});break;
     case 'shipRepair': net({ type: 'shipRepair', sid: Number(d.sid) }); break;
     case 'shipUp': net({ type: 'shipUp', sid: Number(d.sid), k: d.k }); break;
     case 'shipArcher': net({ type: 'shipArcher', sid: Number(d.sid), slave: Number(d.slave), on: d.on === '1' }); break;
@@ -338,13 +357,22 @@ $('mbody').addEventListener('click', (e) => {
   }
   setTimeout(render, 150);
 });
+let familyDraft=null,familyDraftId=null;
+function renderFamily(){
+ $('mtitle').textContent='Семья';const f=S.char.family?.own;
+ if(familyDraftId!==f?.id){familyDraftId=f?.id;familyDraft=null;}
+ if(f)tabs([['home','🏛 Семья'],['members','Участники'],['tasks','Задания'],['bank','Казна и монета'],['shop','Магазин'],['heraldry','Герб и плащ'],['cities','Города']]);else tabs([['home','Основание и приглашения']]);
+ setHTML($('mbody'),familyHtml(cur.tab,S.char,S.world,S.W,S.roster,familyDraft));
+}
+function readFamilyDesign(){return {color:$('fmColor').value,ink:$('fmInk').value,symbol:$('fmSymbol').value,pattern:$('fmPattern').value};}
+$('mbody').addEventListener('input',e=>{if(e.target.matches('[data-fm-heraldry]')){familyDraft=readFamilyDesign();$('fmPreview').innerHTML=crestSVG(familyDraft);}});
 function render() {
   if (!cur) return;
   $('mmove').classList.add('hidden');
-  const f = { guide: renderTradeGuide, war: renderWar, ratings: renderRatings, army: renderArmy, econ: renderEcon, city: renderCity, inv: renderInv, char: renderChar, journal: renderJournal, map: renderMapWin, build: renderBuild, bld: renderBld, camp: renderCamp, inst: renderInst, ship: renderShip, help: renderHelp, trader: renderTrader, enc: renderEnc }[cur.kind];
+  const f = { family: renderFamily, guide: renderTradeGuide, war: renderWar, ratings: renderRatings, army: renderArmy, econ: renderEcon, city: renderCity, inv: renderInv, char: renderChar, journal: renderJournal, map: renderMapWin, build: renderBuild, bld: renderBld, camp: renderCamp, inst: renderInst, ship: renderShip, help: renderHelp, trader: renderTrader, enc: renderEnc }[cur.kind];
   if (f) f();
 }
-export function onChar() { renderHUD(); if (cur && ['guide', 'inv', 'char', 'bld', 'camp', 'ship', 'build', 'trader', 'econ', 'army'].includes(cur.kind)) render(); }
+export function onChar() { renderHUD(); if (cur && ['guide', 'inv', 'char', 'bld', 'camp', 'ship', 'build', 'trader', 'econ', 'army', 'family'].includes(cur.kind)) render(); }
 export function onWorld() { if (cur && cur.kind !== 'map') render(); }
 // ---------- Военное дело (U) ----------
 function renderArmy() {
@@ -389,7 +417,7 @@ function renderEcon() {
       const ships = kind === 'sea' ? w.ships.filter((s) => s.owner === c.id).map((s) => { const on = (r.ships || []).includes(s.id); return `<button class="btn sm ${on ? 'good' : 'alt'}" data-a="routeShip" data-rid="${r.id}" data-sid="${s.id}" data-on="${on ? 0 : 1}" title="${SHIPS[s.type].ram ? 'военный — охрана' : 'торговый — везёт ' + SHIPS[s.type].crates + ' ящ.'}">${on ? '✔ ' : ''}${esc(s.name)}</button>`; }).join(' ') : '';
       const comp = kind === 'sea' ? `<div class="row"><span class="nm" style="width:120px">Корабли</span><span class="grow">${ships || '<span class="muted">своих кораблей нет</span>'}</span></div>`
         : `<div class="row"><span class="nm" style="width:120px">Повозки</span><span class="grow">${r.wagons} × ${4} ящ.</span><button class="btn sm alt" data-a="routeWagons" data-rid="${r.id}" data-n="${r.wagons - 1}">−</button><button class="btn sm" data-a="routeWagons" data-rid="${r.id}" data-n="${r.wagons + 1}" title="${160} ден.">+ (160 ден.)</button></div><div class="row"><span class="nm" style="width:120px">Охрана</span><span class="grow">${r.guards} вольных людей (6 ден. за рейс каждый)</span><button class="btn sm alt" data-a="routeGuards" data-rid="${r.id}" data-n="${r.guards - 1}">−</button><button class="btn sm" data-a="routeGuards" data-rid="${r.id}" data-n="${r.guards + 1}">+</button></div>`;
-      return `<div class="card"><div class="t">${kind === 'sea' ? '⛵' : '🐂'} → ${esc(r.destName)} <span class="tag">${ST[r.state] || r.state}${r.load ? ` · ${r.load} ящ.` : ''}</span> <span class="tag">${r.on ? 'работает' : 'остановлен'}</span></div>
+      return `<div class="card"><div class="t">${kind === 'sea' ? '⛵' : '🐂'} → ${esc(r.destName)} <span class="tag">${r.blocked?'путь перекрыт кораблём':ST[r.state] || r.state}${r.load ? ` · ${r.load} ящ.` : ''}</span> <span class="tag">${r.on ? 'работает' : 'остановлен'}</span></div>
         <div class="muted">Вместимость: ${r.cap} ящ. · охрана: ${r.guardsEff} · рейсов ${r.trips} · выручка ${r.earned} ден. · потеряно ${r.lost} ящ.</div>${comp}
         ${r.needsRepath?'<div class="muted">Берега и дороги изменились. Недоставленные ящики возвращены на торговый пост. Нажмите «Запустить», чтобы пересчитать путь.</div>':''}<div class="row"><span class="nm" style="width:120px">Груз</span><select data-a2="routeCargo" data-rid="${r.id}">${crateOpts(r.cargo)}</select><span class="grow"></span><button class="btn sm ${r.on ? 'alt' : 'good'}" data-a="routeToggle" data-rid="${r.id}">${r.on ? 'Остановить' : 'Запустить'}</button><button class="btn sm alt" data-a="routeDel" data-rid="${r.id}">Закрыть путь</button></div></div>`;
     }).join('') || `<div class="muted">Путей пока нет.</div>`;
@@ -1202,6 +1230,7 @@ function shipCardHtml(s, full = true) {
   if(s.type==='barca')html+=`<div class="card"><h3>Носовой гарпун и два места улова</h3><p>На борту: H — гарпун, ЛКМ — выстрел, Пробел — тянуть; отпускайте во время рывков. Для выгрузки сойдите на берег рядом с баркасом.</p>${[0,1].map(i=>`<div class="row"><span class="grow">${i===0?'Левый':'Правый'} борт: ${s.tunaHold?.[i]?`тунец ${s.tunaHold[i].kg} кг`:'свободно'}</span>${mine&&s.tunaHold?.[i]?`<button class="btn sm" data-a="tunaUnload" data-sid="${s.id}" data-slot="${i}" ${S.ship||c.tunaCarry||c.carry?'disabled':''}>Взять тунца</button>`:mine&&c.tunaCarry?`<button class="btn sm" data-a="tunaLoad" data-sid="${s.id}" data-slot="${i}">Вернуть на борт</button>`:''}</div>`).join('')}${c.tunaCarry?`<p>В руках: тунец ${c.tunaCarry.kg} кг. Несите к гавани → Рыбный причал.</p>`:''}</div>`;
   if (!mine && s.forSale) html += `<div class="row"><span class="grow">⚖ Продаётся владельцем за <b>${s.forSale}</b> ден.</span><button class="btn sm good" data-a="shipBuy" data-sid="${s.id}">Купить</button></div>`;
   if (!full || !mine) return foldShipBody(html,s.id);
+  if(c.family?.own&&!['barca','scapha'].includes(s.type))html+=`<h3 class="sec">Семейные паруса</h3><p>Герб и цвет семьи на парусе вашего корабля.</p><button class="btn sm" data-a="familySail" data-sid="${s.id}">Нанести герб</button> <button class="btn sm alt" data-a="familySail" data-sid="${s.id}" data-off="1">Снять герб</button>`;
   html += `<h3 class="sec">Продать или передать</h3>${saleProblems.length?`<div class="muted">Для продажи: ${saleProblems.map(esc).join(' · ')}</div>`:''}<div class="row"><span class="grow muted">Риму — в римской гавани у причала: продажа за 55% стоимости материалов или безвозмездный дар (большое одобрение Рима). Другим гражданам — выставьте цену, покупатель подойдёт и купит.</span></div><div class="row"><button class="btn sm" data-a="shipRome" data-sid="${s.id}" ${saleDisabled}>Продать Риму</button><button class="btn sm good" data-a="shipRome" data-sid="${s.id}" data-gift="1" ${saleDisabled}>Подарить Республике</button><input id="sale_${s.id}" class="num" value="${s.forSale || 1000}"><button class="btn sm alt" data-a="shipForSale" data-sid="${s.id}">${s.forSale ? 'Изменить цену' : 'Выставить на продажу'}</button>${s.forSale ? `<button class="btn sm alt" data-a="shipForSale" data-sid="${s.id}" data-off="1">Снять</button>` : ''}</div>`;
   const myArch = (S.world.slaves || []).filter((x) => x.ship === s.id), free = (S.world.slaves || []).filter((x) => !x.ship && !x.bld);
   html += `<h3 class="sec">Лучники на борту (${myArch.length}/${def.archers})</h3>` + (myArch.map((x) => `<div class="row"><span class="grow">🏹 ${esc(x.name)} <span class="muted">${esc(x.origin || '')}</span></span><button class="btn sm alt" data-a="shipArcher" data-sid="${s.id}" data-slave="${x.id}" data-on="0">Снять</button></div>`).join('') || '<div class="muted">Никого. Лучники-рабы сами стреляют по пиратам и врагам в 45 м.</div>')
@@ -1341,7 +1370,7 @@ function renderHelp() {
   else if (cur.tab === 'goal') setHTML($('mbody'), `<div class="card"><div class="t">Колония Рима на архипелаге</div><div>Мир общий и постоянный: всё, что вы построите, остаётся и после выхода из игры. Вместе развивайте город на главном острове, основывайте колонии на соседних островах, торгуйте с портами Империи, выполняйте запросы Рима и отражайте набеги варваров и Карфагена. Вместе освободите и восстановите города Сицилии. Начните с арены Мессаны и похода на Тиндариду.</div></div>
     <div class="cols"><div class="card"><div class="t">Развитие персонажа</div><div class="muted">Опыт — за бой, добычу, стройку, ремесло, рыбалку, задания. Уровень даёт очки характеристик. Звание поселенца (от Колониста до Сенатора) растёт от достоинства и открывает частные хозяйства, рабов, корабли и должности.</div></div>
     <div class="card"><div class="t">Хозяйство и торговля</div><div class="muted">Стройте фермы, рощи, виноградники, гончарни — покупайте рабов на Рынке и ставьте их работать. Колонии добывают железо, мрамор, пурпур, кедр и серебро, папирус — их надо вывозить кораблём. Дороже всего роскошь продаётся в Остии.</div></div>
-    <div class="card"><div class="t">Общество</div><div class="muted">На Форуме — выборы (префект, легат, магистр торговцев, эдил, ланиста), законы и доска заданий. Голос весит по званию.</div></div>
+    <div class="card"><div class="t">Общество</div><div class="muted">Кнопка «Семья» или F2: приглашения, задания, общая казна, чеканка монет, фамильные плащи и захват городов (кроме Мессины). На Форуме — выборы (префект, легат, магистр торговцев, эдил, ланиста), законы и доска заданий. Голос весит по званию.</div></div>
     <div class="card"><div class="t">Угрозы</div><div class="muted">Варвары нападают на хозяйства. Флоты Карфагена высаживают десант — их можно перехватить в море на военных кораблях. Угроза растёт со временем: снижайте её победами и штурмом Пунийской крепости.</div></div></div>`);
   else setHTML($('mbody'), `<div class="muted">Сейчас: ${R.GFX.mode === 'auto' ? 'авто (' + R.GFX.names[R.GFX.level] + ')' : R.GFX.names[R.GFX.level]}</div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn sm" data-a="gfx" data-v="auto">Авто</button><button class="btn sm" data-a="gfx" data-v="2">Высокая</button><button class="btn sm" data-a="gfx" data-v="1">Средняя</button><button class="btn sm" data-a="gfx" data-v="0">Экономная</button></div>`);
 }

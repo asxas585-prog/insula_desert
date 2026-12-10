@@ -34,3 +34,14 @@ test('terrain upgrade runs once across real save/load cycles and keeps Tyndaris 
   assert.equal(data.revision,1);assert.deepEqual(data.frame,data.again);assert.deepEqual(data.store,{oil:17});assert.equal(data.item,50);assert.equal(data.worker,20);assert.equal(data.den,713);assert.equal(data.home,20);assert.equal(data.plot,'owner');
  }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
+
+test('family accounts, mint quota, heraldry, membership and pirate timers survive restart',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'insula-family-save-'));
+ try{
+  const source=`import {G,D,newChar,loadAll,saveAll,now} from './rpg/state.js';import * as FM from './rpg/families.js';loadAll();
+  const c=newChar('owner','Owner',D.COLORS[0]);c.den=5000;c.bag={silver:10};G.chars.owner=c;const p={id:1,char:c,alive:true,x:0,z:0,ws:{readyState:1,send(){}}};G.players.set(1,p);
+  for(const m of [{type:'familyCreate',name:'Saved family'},{type:'familyDeposit',n:300},{type:'familyMint',n:200},{type:'familyAllocate',member:'owner',n:80},{type:'familyBuy',k:'cloak'}])FM.familyMsg(p,m);
+  const f=FM.familyOf(c);G.W.ships.push({id:900,type:'corbita',owner:'owner',x:-2400,z:0,ry:0,hp:500,maxHp:500,sailFamily:f.id});G.W.camps.base_pirate_west={destroyedAt:now()};saveAll();G.players.clear();loadAll();const restored=G.chars.owner,r=FM.familyOf(restored);console.log(JSON.stringify({name:r.name,issued:r.issued,reserve:r.coins,wallet:r.wallets.owner,den:r.den,cloak:FM.familyLook(restored),sail:FM.sailLook(G.W.ships.find(s=>s.id===900)),timer:G.W.camps.base_pirate_west.destroyedAt}));`;
+  const child=spawnSync(process.execPath,['--input-type=module','-e',source],{cwd:new URL('..',import.meta.url),env:{...process.env,DATA_DIR:directory},encoding:'utf8',timeout:90000});assert.equal(child.status,0,child.stderr);const r=JSON.parse(child.stdout.trim().split('\n').at(-1));assert.equal(r.name,'Saved family');assert.equal(r.issued,200);assert.equal(r.reserve,120);assert.equal(r.wallet,40);assert.equal(r.den,100);assert.equal(r.cloak.id,r.sail.id);assert(r.timer>0);
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});

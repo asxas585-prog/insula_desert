@@ -1,3 +1,6 @@
+import {moveHull,collidesAt} from './ship-collisions.js';
+import {pirateBases,activeBases} from './pirate-bases.js';
+import {progress as familyProgress} from './families.js';
 import { availableResources, payResources } from './logistics.js';
 import { tradeStep } from './tutorial.js';
 import { encounterLevel } from './balance.js';
@@ -40,7 +43,7 @@ export const berthByKey = (type, key) => key && berths(type).find((b) => b.key =
 export function freeBerth(type, near, maxD = 40, port = null) {
   const used = new Set(G.W.ships.filter((s) => s.berth).map((s) => s.berth));
   let best = null, bd = maxD;
-  for (const b of berths(type)) { if (used.has(b.key) || (port && b.port !== port)) continue; if (!berthFits(type,b)) continue; const d = near ? Math.hypot(b.x - near.x, b.z - near.z) : 0; if (d < bd) { bd = d; best = b; } }
+  for (const b of berths(type)) { if (used.has(b.key) || (port && b.port !== port)) continue; if (!berthFits(type,b)||collidesAt({id:near?.id??-1,type,x:b.x,z:b.z,ry:b.ry,hp:1})) continue; const d = near ? Math.hypot(b.x - near.x, b.z - near.z) : 0; if (d < bd) { bd = d; best = b; } }
   return best;
 }
 function moorTick() {
@@ -51,7 +54,7 @@ function moorTick() {
     const invalid=s.berth&&!berthFits(s.type,s);if(invalid){s.berth=null;G.dirtyWorld=true;}
     if (s.berth || helm || Math.abs(s.speed) > 0.5) continue;
     const b = freeBerth(s.type, s, invalid?110:35); if (!b) continue;
-    s.x = b.x; s.z = b.z; s.ry = b.ry; s.speed = 0; s.berth = b.key; G.dirtyWorld = true;
+    if(moveHull(s,b).blocked){s.speed=0;continue;}s.speed = 0; s.berth = b.key; G.dirtyWorld = true;
     for (const q of rs) say(q, '⚓ Корабль пришвартован у причала.');
   }
 }
@@ -94,7 +97,7 @@ export function moor(p) {
   if (s.berth) { s.berth = null; s.speed = 0; s.unmoorT = now(); G.dirtyWorld = true; return say(p, '⚓ Швартовы отданы — можно отходить.'); }
   const b = freeBerth(s.type, s, 110);
   if (!b) { const any = freeBerth(s.type, s, 1e6); return say(p, any ? `Свободное место у причала — в ${Math.round(Math.hypot(any.x - s.x, any.z - s.z))} м: подойдите к гавани ближе (до 110 м).` : 'Свободных мест у причалов нет: все заняты или гаваней поблизости нет.', 'warn'); }
-  s.x = b.x; s.z = b.z; s.ry = b.ry; s.speed = 0; s.berth = b.key; G.dirtyWorld = true;
+  if(moveHull(s,b).blocked){s.speed=0;G.dirtyWorld=true;return say(p,'Путь к причалу перекрыт другим кораблём. Обойдите его и повторите швартовку.','warn');}s.speed = 0; s.berth = b.key; G.dirtyWorld = true;
   leaveShip(p); // сразу сходим на мостик у борта
   say(p, '⚓ Корабль пришвартован вдоль причала, вы сошли на мостик. E у борта — подняться, G — трюм и груз.', 'good');
 }
@@ -165,7 +168,7 @@ function sellCrate(p, m) {
     k = c.carry; c.carry = null;
   }
   const price = cratePrice(p, tr, k);
-  c.den += price; c.stats2.traded += price; tradeStep(p, 4); tradeStep(p, 5);
+  c.den += price; c.stats2.traded += price; tradeStep(p, 4); tradeStep(p, 5); familyProgress(p,'familyTrade');
   if (tr.rome) { G.W.romeSent = G.W.romeSent || {}; G.W.romeSent[k] = (G.W.romeSent[k] || 0) + 1; storyCheck(); G.dirtyWorld = true; }
   grantXp(p, 10 * CRATES[k].grade); grantDig(p, CRATES[k].grade);
   say(p, `⚖ ${tr.name} купил «${CRATES[k].name}» за ${price} денариев.`, 'good');
@@ -241,6 +244,8 @@ function catapult(p, m) {
 // ---------- Пираты охотятся за кораблями с грузом; абордаж; лучники-рабы ----------
 let pirateCheckAt = 0;
 function pirateTick(t) {
+  if(pirateBases().length)return; // All new-world pirates depart from their bases.
+
   if (t < pirateCheckAt) return; pirateCheckAt = t + 60;
   if ([...G.eships.values()].filter(s=>s.type==='pirate_ship').length>=10||(G.W.pirateCalm || 0) > Date.now() / 1000) return; // логово разгромлено — пиратов нет
   for (const s of G.W.ships) {
@@ -295,7 +300,7 @@ export function boardStart(p) {
   const B1 = BEAM[s.type] || 3, B2 = EBEAM[e.type] || 4, gap = 3.6, L2 = ENEMY_SHIPS[e.type].len;
   const cx = Math.cos(s.ry), sz = -Math.sin(s.ry), side = ((e.x - s.x) * cx + (e.z - s.z) * sz) >= 0 ? 1 : -1, off = B1 / 2 + B2 / 2 + gap;
   if (e.type === 'pirate_ship' && inHarborZone(s.x + cx * off * side, s.z + sz * off * side, L2 / 2 + 4)) return say(p, 'В защитной зоне гавани пираты не сближаются. Для абордажа выйдите в открытое море.', 'warn');
-  e.x = s.x + cx * off * side; e.z = s.z + sz * off * side; e.ry = s.ry; e.speed = 0;
+  if(moveHull(e,{x:s.x+cx*off*side,z:s.z+sz*off*side,ry:s.ry}).blocked){G.dirtyWorld=true;return say(p,'Недостаточно места для абордажа: корабли мешают сближению.','warn');}e.speed = 0;
   const y1 = DECK_Y[s.type] || 1.4, y2 = DECK_Y[e.type] || 1.6, id = nid();
   const decks = [{ x: s.x, z: s.z, ry: s.ry, hw: B1 / 2, hl: L1 * 0.42, y: y1 }, { x: e.x, z: e.z, ry: s.ry, hw: B2 / 2, hl: L2 * 0.42, y: y2 },
     { x: s.x + cx * side * (B1 / 2 + gap / 2), z: s.z + sz * side * (B1 / 2 + gap / 2), ry: s.ry, hw: gap / 2 + 0.9, hl: 2.4, y: (y1 + y2) / 2, plank: true }];

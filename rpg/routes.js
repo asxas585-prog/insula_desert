@@ -1,3 +1,5 @@
+import {pirateBases,activeBases} from './pirate-bases.js';
+import {moveHull} from './ship-collisions.js';
 import { localOffices } from './access.js';
 import { privateStores } from './logistics.js';
 import { inHarborZone } from './harbors.js';
@@ -145,10 +147,11 @@ export function routeMsg(p, m) {
   }
   p.dirtyChar = true; G.dirtyWorld = true;
 }
-function stopRoute(r) { const convoy = G.convoys.get(r.id) || r.transit; if (convoy?.load?.length) { const post = B(r.post); if (post) { post.crates ||= {}; for (const k of convoy.load) post.crates[k] = (post.crates[k] || 0) + 1; } else { const owner = G.chars[r.owner]; if (owner) { owner.guildCrates ||= {}; for (const k of convoy.load) owner.guildCrates[k] = (owner.guildCrates[k] || 0) + 1; } } } delete r.transit; for (const sid of r.ships) { const s = G.W.ships.find((x) => x.id === sid); if (s && s.route === r.id) { s.route = null; s.speed = 0; } } G.convoys.delete(r.id); }
+function stopRoute(r) { const convoy = G.convoys.get(r.id) || r.transit; if (convoy?.load?.length) { const post = B(r.post); if (post) { post.crates ||= {}; for (const k of convoy.load) post.crates[k] = (post.crates[k] || 0) + 1; } else { const owner = G.chars[r.owner]; if (owner) { owner.guildCrates ||= {}; for (const k of convoy.load) owner.guildCrates[k] = (owner.guildCrates[k] || 0) + 1; } } } delete r.transit;delete r.blocked; for (const sid of r.ships) { const s = G.W.ships.find((x) => x.id === sid); if (s && s.route === r.id) { s.route = null; s.speed = 0; } } G.convoys.delete(r.id); }
 // ---------- Движение обозов и кораблей ----------
 G.convoys = G.convoys || new Map(); // id пути → {x,z,ry,i,dir,state,load,t}
 const capOf = (r) => r.kind === 'sea' ? r.ships.reduce((a, sid) => { const s = G.W.ships.find((x) => x.id === sid); return a + (s ? (SHIPS[s.type].ram ? 0 : SHIPS[s.type].crates) : 0); }, 0) : r.wagons * WAGON.crates;
+const routeFleet=(r,dir=1)=>(dir<0?[...r.ships].reverse():r.ships).map(id=>G.W.ships.find(s=>s.id===id)).filter(Boolean);
 const guardsOf = (r) => r.guardsUnpaid ? 0 : r.kind === 'sea' ? r.ships.filter((sid) => { const s = G.W.ships.find((x) => x.id === sid); return s && SHIPS[s.type].ram; }).length * 3 + G.W.slaves.filter((x) => x.ship && r.ships.includes(x.ship)).length * 0.5 : r.guards;
 function routeTick(dt) {
   const t = now();
@@ -158,6 +161,7 @@ function routeTick(dt) {
     let v = G.convoys.get(r.id);
     if (!v) { v = r.transit || { x: r.path[0][0], z: r.path[0][1], ry: 0, i: 0, dir: 1, state: 'load', load: [], t: t, kind: r.kind, owner: r.owner, rid: r.id }; G.convoys.set(r.id, v); r.transit = v; }
     r.transit = v;
+    if(r.kind==='sea'&&!v.hullFleet){const head=routeFleet(r,v.dir)[0];if(head){v.x=head.x;v.z=head.z;v.ry=head.ry;}v.hullFleet=1;}
     if (v.state === 'load') {
       if (t < v.t) continue;
       const cap = capOf(r); if (!cap) { v.t = t + 10; continue; }
@@ -166,25 +170,34 @@ function routeTick(dt) {
       for (const k of Object.keys(post.crates)) if (!post.crates[k]) delete post.crates[k];
       if (!v.load.length) { v.t = t + 15; continue; }
       if (r.kind === 'land' && r.guards) { const ow = G.chars[r.owner]; const pay = r.guards * GUARD_PAY; if (ow && ow.den >= pay) { r.guardsUnpaid = false; ow.den -= pay; book(ow, 'Расход: охрана караванов', -pay); } else r.guardsUnpaid = true; }
-      v.state = 'go'; v.dir = 1; v.i = 0; v.risk = false; G.dirtyBld = true;
+      v.state = 'go'; v.dir = 1; v.i = 0; v.risk = false;if(r.kind==='sea'){const head=routeFleet(r)[0];if(head){v.x=head.x;v.z=head.z;v.ry=head.ry;}} G.dirtyBld = true;
     }
     if (v.state === 'go' || v.state === 'back') {
       const fleetSpeed = r.kind === 'sea' ? Math.min(...r.ships.map(id => G.W.ships.find(s => s.id === id)).filter(Boolean).map(s => SHIPS[s.type].speed * (1 + .08 * (s.up?.sail || 0))), 12) * .85 : WAGON.speed;
       const sp = fleetSpeed * dt;
       const nxt = r.path[v.i + v.dir];
       if (!nxt) { if (v.state === 'go') arrive(r, v); else { v.state = 'load'; v.t = t + 5; } continue; }
+      const previousMotion={x:v.x,z:v.z,ry:v.ry,i:v.i};
       const dx = nxt[0] - v.x, dz = nxt[1] - v.z, d = Math.hypot(dx, dz);
       if (d < sp + 0.5) { v.x = nxt[0]; v.z = nxt[1]; v.i += v.dir; } else { v.x += dx / d * sp; v.z += dz / d * sp; v.ry = Math.atan2(dx, dz); }
-      // нападение разбойников или пиратов — посреди пути
-      if (v.state === 'go' && !v.risk && v.i > r.path.length * 0.45) { v.risk = true; ambush(r, v); }
-      // корабли пути идут строем
-      if (r.kind === 'sea') r.ships.forEach((sid, k) => { const s = G.W.ships.find((x) => x.id === sid); if (!s) return; s.route = r.id; const off = k * 16; s.x = v.x - Math.sin(v.ry) * off + Math.cos(v.ry) * (k % 2 ? 7 : -7) * (k ? 1 : 0); s.z = v.z - Math.cos(v.ry) * off - Math.sin(v.ry) * (k % 2 ? 7 : -7) * (k ? 1 : 0); s.ry = v.ry; s.speed = 6; s.berth = null; });
+      if(r.kind==='sea'){
+        const fleet=routeFleet(r,v.dir),saved=fleet.map(s=>({s,x:s.x,z:s.z,ry:s.ry}));let offset=0,previousLength=0,blocked=false;
+        for(const s of fleet){
+          const length=SHIPS[s.type].len;if(previousLength)offset+=(previousLength+length)/2+6;previousLength=length;
+          const target={x:v.x-Math.sin(v.ry)*offset,z:v.z-Math.cos(v.ry)*offset,ry:v.ry};
+          const step=moveHull(s,target);if(step.blocked){blocked=true;break;}
+          s.route=r.id;s.speed=fleetSpeed;s.berth=null;
+        }
+        if(blocked){for(const p of saved){Object.assign(p.s,{x:p.x,z:p.z,ry:p.ry,speed:0,route:r.id,berth:null});}Object.assign(v,previousMotion);}
+        if(!!r.blocked!==blocked){r.blocked=blocked;for(const p of G.players.values())if(p.char?.id===r.owner)p.dirtyChar=true;}
+      }
+      if(v.state==='go'&&!v.risk&&v.i>r.path.length*.45){v.risk=true;ambush(r,v);}
     }
   }
 }
 function ambush(r, v) {
   const sea = r.kind === 'sea';
-  if (sea && inHarborZone(v.x, v.z)) return;
+  if (sea && (inHarborZone(v.x,v.z)||pirateBases().length&&!activeBases().length)) return;
   if (sea && (G.W.pirateCalm || 0) > Date.now() / 1000) return;
   const risk = (sea ? 0.28 : 0.24) / (1 + guardsOf(r) * 0.35);
   if (Math.random() > risk) return;
@@ -205,7 +218,7 @@ function arrive(r, v) {
   r.trips++; r.earned += total;
   if (v.load.length) sayChar(r.owner, `⚖ ${r.kind === 'sea' ? 'Корабли' : 'Караван'} продали ${v.load.length} ящ. в «${r.destName}» за ${total} ден.`, 'good');
   if (dst && dst.rome) storyCheck();
-  v.load = []; v.state = 'back'; v.dir = -1; G.dirtyWorld = true;
+  v.load = []; v.state = 'back'; v.dir = -1;if(r.kind==='sea'){const head=routeFleet(r,-1)[0];if(head){v.x=head.x;v.z=head.z;v.ry=head.ry+Math.PI;}} G.dirtyWorld = true;
 }
 let acc = 0, accO = 0;
 export function routesTick(dt) {
