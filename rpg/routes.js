@@ -134,7 +134,14 @@ export function routeMsg(p, m) {
     } else if (m.type === 'routeWagons') { const n = Math.max(1, Math.min(6, m.n | 0)); if (n > r.wagons) { const cost = (n - r.wagons) * WAGON.price; if (c.den < cost) return say(p, `Повозки стоят ${WAGON.price} ден. за штуку.`); c.den -= cost; book(c, 'Расход: повозки торгового пути', -cost); } r.wagons = n; }
     else if (m.type === 'routeGuards') r.guards = Math.max(0, Math.min(20, m.n | 0));
     else if (m.type === 'routeCargo') r.cargo = m.cargo && CRATES[m.cargo] ? m.cargo : null;
-    else if (m.type === 'routeToggle') { r.on = !r.on; if (!r.on) stopRoute(r); else if (r.kind === 'sea' && !r.ships.length) { r.on = false; return say(p, 'Назначьте на путь хотя бы один свой корабль (торговый везёт 10 ящиков, военные охраняют).'); } }
+    else if (m.type === 'routeToggle') {
+      if(!r.on&&r.needsRepath){
+        const post=B(r.post),dst=destinations(r.kind).find(d=>d.id===r.dest);
+        const path=post&&dst&&(r.kind==='sea'?seaPath(post,dst):roadPath(post,dst.city));
+        if(!path||path.length<2)return say(p,'После изменения берегов путь нужно проложить заново от доступного торгового поста. Груз сохранён на посту.');
+        r.path=path;delete r.needsRepath;
+      }
+      r.on = !r.on; if (!r.on) stopRoute(r); else if (r.kind === 'sea' && !r.ships.length) { r.on = false; return say(p, 'Назначьте на путь хотя бы один свой корабль (торговый везёт 10 ящиков, военные охраняют).'); } }
   }
   p.dirtyChar = true; G.dirtyWorld = true;
 }

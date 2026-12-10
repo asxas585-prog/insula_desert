@@ -18,3 +18,19 @@ test('catch, office points and reserved identifiers survive restart',()=>{
     assert.equal(result.rental.id,1048576);assert.equal(result.wreck.id,987654);assert.equal(result.wreck.name,'Saved wreck');
   }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
+
+test('terrain upgrade runs once across real save/load cycles and keeps Tyndaris holdings',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'insula-geography-'));
+ try{
+  const source=`import fs from 'node:fs';import path from 'node:path';import {G,D,WG,DATA_DIR,newChar,loadAll,saveAll} from './rpg/state.js';
+   const old=WG.generateWorld(9001,{legacyLayout:true}),t=old.cities.find(c=>c.id==='tyndaris'),c=newChar('owner','Owner',D.COLORS[0]);c.den=713;c.x=t.x;c.z=t.z;c.home=20;
+   const b={id:20,type:'warehouse',city:'tyndaris',owner:'owner',ownerName:'Owner',x:t.x+30,z:t.z+30,ry:t.ry,built:true,cost:{plank:20},prog:{plank:20},hp:100,maxHp:100,store:{oil:17},items:[{uid:50,k:'gladius',q:1}],level:1};
+   fs.writeFileSync(path.join(DATA_DIR,'rpg-world.json'),JSON.stringify({seed:9001,geo:7,buildings:[b],ships:[],slaves:[{id:30,owner:'owner',name:'Worker',bld:20,grade:1,trait:'strong'}],routes:[],nodes:{},chests:{},plots:{'tyndaris:5:5':'owner'}}));
+   fs.writeFileSync(path.join(DATA_DIR,'rpg-chars.json'),JSON.stringify({owner:c}));
+   loadAll();const first=G.W.buildings.find(b=>b.id===20),frame={x:first.x,z:first.z,cx:G.chars.owner.x,cz:G.chars.owner.z};saveAll();loadAll();const again=G.W.buildings.find(b=>b.id===20);
+   console.log(JSON.stringify({frame,again:{x:again.x,z:again.z,cx:G.chars.owner.x,cz:G.chars.owner.z},store:again.store,item:again.items[0].uid,worker:G.W.slaves.find(s=>s.id===30).bld,den:G.chars.owner.den,home:G.chars.owner.home,plot:G.W.plots['tyndaris:5:5'],revision:G.W.terrainRevision}));`;
+  const child=spawnSync(process.execPath,['--input-type=module','-e',source],{cwd:new URL('..',import.meta.url),env:{...process.env,DATA_DIR:directory},encoding:'utf8',timeout:90000});
+  assert.equal(child.status,0,child.stderr);const data=JSON.parse(child.stdout.trim().split('\n').at(-1));
+  assert.equal(data.revision,1);assert.deepEqual(data.frame,data.again);assert.deepEqual(data.store,{oil:17});assert.equal(data.item,50);assert.equal(data.worker,20);assert.equal(data.den,713);assert.equal(data.home,20);assert.equal(data.plot,'owner');
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});

@@ -1,4 +1,7 @@
+import {MESSANA_PLAN} from './messana-layout.js';
 // Insula Deserta: Империя — архипелаг: рельеф и генерация мира (одинаково на сервере и клиенте)
+import {wallRadius,wallPoint,wallDistance,nearGate} from './city-walls.js';
+export {wallRadius,wallPoint,wallDistance,nearGate};
 import {buildRoadbeds} from './roadbed.js';
 import {junctionPolygon} from './junctions.js';
 import { overlaps, cellOverlaps } from './footprints.js';
@@ -58,14 +61,17 @@ export function sdfBase(x, z) {
 }
 function sdfGrad(x, z, r = 40) { let gx = 0, gz = 0; for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), v = sdfBase(x + c * r, z + s * r); gx += c * v; gz += s * v; } const l = Math.hypot(gx, gz) || 1; return { x: gx / l, z: gz / l }; }
 // ---------- Города ----------
-export const CITY_LIST = CITIES.map((c) => {
-  const [x0, z0] = proj(c.lon, c.lat);
-  if (!c.harbor) return { ...c, x: x0, z: z0, hx: x0, hz: z0, ry: 0, inland: true };
+let LEGACY_LAYOUT = false;
+function locateCity(c) {
+  const shifted = c.id === 'tyndaris' && !LEGACY_LAYOUT;
+  const [x0, z0] = proj(shifted ? 14.63 : c.lon, shifted ? 38.08 : c.lat);
+  if (!c.harbor) return { ...c, legacyLayout: LEGACY_LAYOUT || undefined, x: x0, z: z0, hx: x0, hz: z0, ry: 0, inland: true };
   let x = x0, z = z0;
   for (let it = 0; it < 40; it++) { const s = sdfBase(x, z); if (Math.abs(s) < 0.3) break; const g = sdfGrad(x, z, 12); x -= g.x * s * 0.8; z -= g.z * s * 0.8; }
   const g = sdfGrad(x, z, 45), nx = -g.x, nz = -g.z; // к морю
-  return { ...c, x: x - nx * c.R * 0.62, z: z - nz * c.R * 0.62, hx: x, hz: z, ry: Math.atan2(nx, nz) };
-});
+  return { ...c, legacyLayout: LEGACY_LAYOUT || undefined, x: x - nx * c.R * 0.62, z: z - nz * c.R * 0.62, hx: x, hz: z, ry: Math.atan2(nx, nz) };
+}
+export const CITY_LIST = CITIES.map(locateCity);
 export const cityById = (id) => CITY_LIST.find((c) => c.id === id);
 // локальные координаты города: u — вдоль берега, v — к морю (к гавани)
 export function cityPt(c, u, v, fromHarbor = false) { const cs = Math.cos(c.ry), sn = Math.sin(c.ry), ox = fromHarbor ? c.hx : c.x, oz = fromHarbor ? c.hz : c.z; return [ox + u * cs + v * sn, oz - u * sn + v * cs]; }
@@ -82,21 +88,49 @@ const MOLE_SHAPES = {
   std: [{ w: 8, pts: [[-44, -12], [-48, 26], [-78, 56], [-84, 98]] }],
 };
 export const MOLES = [];
+function rebuildMoles() {
+MOLES.length=0;
 for (const c of CITY_LIST) if (c.harbor) for (const m of MOLE_SHAPES[c.harbor] || []) {
   const pts = m.pts.map(([u, v]) => cityPt(c, u, v, true));
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
   MOLES.push({ city: c.id, w: m.w, pts, box: [Math.min(...xs) - 20, Math.max(...xs) + 20, Math.min(...zs) - 20, Math.max(...zs) + 20] });
 }
+}
+rebuildMoles();
 export const MOLE_TOP = 1.6, CITY_H = 2.0;
 function moleDist(x, z) { let d = 1e9; for (const m of MOLES) { if (x < m.box[0] || x > m.box[1] || z < m.box[2] || z > m.box[3]) continue; const dd = polyDist(x, z, m.pts) - m.w / 2; if (dd < d) d = dd; } return d; }
 export const onMole = (x, z) => moleDist(x, z) < 0;
 // береговая линия Сицилии с «рваным» шумом (у гаваней — спокойнее)
+export const COAST_COVES = [
+  {x:560,z:-492,r:90}, {x:95,z:-468,r:78}, {x:-255,z:-530,r:104},
+  {x:-900,z:-555,r:95}, {x:-1300,z:-160,r:88}, {x:-970,z:170,r:95},
+  {x:-565,z:360,r:112}, {x:-70,z:570,r:82}, {x:440,z:670,r:104},
+  {x:860,z:950,r:88}, {x:1120,z:345,r:95},
+].map(b=>{
+  let {x,z}=b;
+  for(let i=0;i<6;i++){const s=sdfBase(x,z)+b.r*.15,g=sdfGrad(x,z,20);x-=g.x*s*.8;z-=g.z*s*.8;}
+  return {...b,x,z};
+});
+function shoreProtection(x,z) {
+  let keep=1;
+  for(const [bx,bz,r] of COAST_GRID.get(Math.floor(x/128)+','+Math.floor(z/128))||[]) keep=Math.min(keep,smoothstep(r+12,r+55,Math.hypot(x-bx,z-bz)));
+  return keep;
+}
 function sicS(x, z) {
   const s = sdfBase(x, z);
   if (s < -260) return s;
   let calm = 1;
   for (const c of CITY_LIST) { const dx = Math.abs(x - c.hx), dz = Math.abs(z - c.hz); if (dx < c.R * 2.4 && dz < c.R * 2.4) calm = Math.min(calm, smoothstep(c.R * 0.9, c.R * 2.4, Math.hypot(dx, dz))); }
-  return s + ((fbm(x * 0.0045 + 3, z * 0.0045, 3) - 0.5) * 46 + (vnoise(x * 0.025, z * 0.025) - 0.5) * 7) * calm;
+  let coast = s + ((fbm(x * 0.0045 + 3, z * 0.0045, 3) - 0.5) * 46 + (vnoise(x * 0.025, z * 0.025) - 0.5) * 7) * calm;
+  if (!LEGACY_LAYOUT && calm > 0) {
+    let protect;
+    for(const bay of COAST_COVES) {
+      const a=Math.atan2(z-bay.z,x-bay.x), radius=bay.r*(1+.10*Math.sin(a*3+bay.x*.01)+.06*Math.sin(a*5));
+      const d=Math.hypot(x-bay.x,z-bay.z)-radius;
+      if(d<coast){protect??=calm*shoreProtection(x,z);coast+=(d-coast)*protect;}
+    }
+  }
+  return coast;
 }
 // Этна
 export const VOLCANO = { x: 880, z: -170, r: 280, h: 155, cr: 28, name: 'Этна' };
@@ -211,7 +245,7 @@ function islandH(isl, x, z) {
   // мелкая неровность
   h += (fbm(x * 0.05, z * 0.05, 3) - 0.5) * 1.6 * smoothstep(0, 0.1, inland);
   if (isl.volc) { // вулканический остров: конус с кратером
-    const vr = isl.r * 0.85, vh = isl.volc * Math.max(0.45, Math.min(1, isl.r / 90)); if (d < vr) { const q = 1 - d / vr; let c = vh * Math.pow(q, 1.5); if (d < isl.r * 0.12) c -= (1 - d / (isl.r * 0.12)) * vh * 0.18; h = Math.max(h, c * smoothstep(0, 0.1, inland)); }
+    const vr = isl.r * 0.85, vh = LEGACY_LAYOUT ? isl.volc * Math.max(0.45, Math.min(1, isl.r / 90)) : Math.min(isl.volc, isl.r * .22); if (d < vr) { const q = 1 - d / vr; let c = vh * Math.pow(q, 1.5); if (d < isl.r * 0.12) c -= (1 - d / (isl.r * 0.12)) * vh * 0.18; h = Math.max(h, c * smoothstep(0, 0.1, inland)); }
   }
   if (isl.id === 'italia') h += Math.pow(smoothstep(0.2, 0.9, inland), 1.2) * 40 * fbm(x * 0.008, z * 0.008, 3);
   if (isl.biome === 'desert') {
@@ -220,11 +254,25 @@ function islandH(isl, x, z) {
     const lr = isl.r * 0.16, lake = Math.hypot(x - (isl.x - isl.r * 0.3), z - (isl.z + isl.r * 0.1));
     if (lake < lr * 2.4) h = h * smoothstep(lr, lr * 2.4, lake) + (-1.6) * (1 - smoothstep(lr, lr * 2.4, lake));
   }
+  if(!LEGACY_LAYOUT&&isl.id!=='italia') {
+    // Two gentle landing corridors connect the shore to the interior.
+    const access=Math.atan2(130-isl.z,40-isl.x), da=Math.atan2(Math.sin(a-access),Math.cos(a-access));
+    const corridor=1-smoothstep(.22,.62,Math.min(Math.abs(da),Math.abs(Math.PI-Math.abs(da))));
+    const gentle=1.2+Math.min(isl.r*.11,10)*smoothstep(0,.8,inland);
+    h=h*(1-corridor)+Math.min(h,gentle)*corridor;
+  }
   return h;
 }
 let COAST_READY = false;
-let COAST_KEEP = [];
-export function setCoastalExclusions(list) { COAST_KEEP = Array.isArray(list) ? list : []; }
+let COAST_KEEP = [], COAST_GRID = new Map();
+export function setCoastalExclusions(list) {
+  COAST_KEEP=Array.isArray(list)?list:[];COAST_GRID=new Map();
+  for(const b of COAST_KEEP){const [x,z,r]=b;
+    for(let i=Math.floor((x-r-55)/128);i<=Math.floor((x+r+55)/128);i++)for(let j=Math.floor((z-r-55)/128);j<=Math.floor((z+r+55)/128);j++){
+      const key=i+','+j;if(!COAST_GRID.has(key))COAST_GRID.set(key,[]);COAST_GRID.get(key).push(b);
+    }
+  }
+}
 // Крутые каменные участки чередуются с доступными пляжами. Гавани и речные устья остаются пологими.
 export function coastalLift(x, z, h) {
   if (!COAST_READY || h < 0.15 || h > 48) return 0;
@@ -234,10 +282,17 @@ export function coastalLift(x, z, h) {
   const rocky = smoothstep(0.38, 0.65, vnoise(x * 0.004 + 19, z * 0.004 - 11));
   if (rocky < 0.02 || cityAt(x, z, 130) || CITY_LIST.some(c => Math.hypot(x - c.hx, z - c.hz) < 230) || (isl.poly && waterEdgeDist(x, z) < 48)) return 0;
   let protection = 1;
-  for (const [bx, bz, r] of COAST_KEEP) { const d = Math.hypot(x - bx, z - bz); if (d < r + 26) protection = Math.min(protection, smoothstep(r + 6, r + 26, d)); }
+  for (const [bx, bz, r] of COAST_GRID.get(Math.floor(x/128)+','+Math.floor(z/128))||[]) { const d = Math.hypot(x - bx, z - bz); if (d < r + 26) protection = Math.min(protection, smoothstep(r + 6, r + 26, d)); }
+  let accessible=1, scale=1;
+  if(!LEGACY_LAYOUT&&!isl.poly) {
+    const a=Math.atan2(z-isl.z,x-isl.x), access=Math.atan2(130-isl.z,40-isl.x);
+    const da=Math.abs(Math.atan2(Math.sin(a-access),Math.cos(a-access)));
+    accessible=smoothstep(.38,.85,Math.min(da,Math.PI-da));
+    scale=smoothstep(35,110,isl.r);
+  }
   const edge = 2.5 + vnoise(x * 0.07, z * 0.07) * 1.8;
-  return rocky * protection * (isl.poly ? 24 : isl.biome === 'rock' ? 17 : 11)
-    * smoothstep(edge, edge + 2.8, shore) * (1 - smoothstep(21, 72, shore));
+  return rocky * protection * accessible * scale * (LEGACY_LAYOUT ? 1 : 1-smoothstep(35,48,h)) * (isl.poly ? 24 : isl.biome === 'rock' ? 17 : 11)
+    * smoothstep(edge, edge + (LEGACY_LAYOUT ? 2.8 : 9), shore) * (1 - smoothstep(21, 72, shore));
 }
 export function terrainHeight(x, z) {
   let h = -30;
@@ -253,7 +308,19 @@ export function terrainHeight(x, z) {
     if (d < fr) { let k = 1 - smoothstep(f.r, fr, d); if (f.fall) k *= smoothstep(-1.6, 0.6, h); h = h * (1 - k) + f.h * k; }
   }
   if(h>CITY_H&&sdfBase(x,z)>10){for(const a of MESSANA_CLEAR){const k=1-smoothstep(a.r,a.r+55,Math.hypot(x-a.x,z-a.z));h=Math.min(h,h*(1-k)+CITY_H*k);}}
-  return ROADBEDS?ROADBEDS.terrain(x,z,h):h;
+  let cityFlat=false;
+  if(!LEGACY_LAYOUT&&h>.4&&waterEdgeDist(x,z)>9)for(const c of CITY_LIST){
+    if(c.id==='messana'||Math.abs(x-c.x)>c.R+180||Math.abs(z-c.z)>c.R+180)continue;
+    const d=wallDistance(c,x,z), outer=150;
+    if(d>outer)continue;
+    if(d<=32&&h>1.3)cityFlat=true;
+    const k=(1-smoothstep(32,outer,d))*smoothstep(.4,1.3,h);
+    h=h*(1-k)+CITY_H*k;
+  }
+  h=ROADBEDS?ROADBEDS.terrain(x,z,h):h;
+  if(cityFlat)h=Math.min(h,CITY_H);
+  if(h>CITY_H&&sdfBase(x,z)>10)for(const a of MESSANA_CLEAR)if(Math.hypot(x-a.x,z-a.z)<=a.r)h=CITY_H;
+  return h;
 }
 // приют новоприбывших и причал стартовой лодки — в Мессане
 const _ms = CITY_LIST[0];
@@ -415,14 +482,14 @@ function segCross(a, b, c, d) { const o = (p, q, r) => Math.sign((q[0] - p[0]) *
 function genCities(W, rnd, addPoi) {
   W.cities = []; AQUEDUCTS.length = 0;
   for (const c of CITY_LIST) {
-    const C = { id: c.id, name: c.name, owner: c.owner, x: c.x, z: c.z, R: c.R, ry: c.ry, hx: c.hx, hz: c.hz, harbor: c.harbor, layout: [], streets: [], gates: [], aqueduct: null, suburbs: [], spies: [] };
+    const C = { id: c.id, name: c.name, owner: c.owner, x: c.x, z: c.z, R: c.R, ry: c.ry, hx: c.hx, hz: c.hz, harbor: c.harbor, legacyLayout: LEGACY_LAYOUT || undefined, layout: [], streets: [], gates: [], aqueduct: null, suburbs: [], spies: [] };
     const coastV = c.inland ? c.R : c.R * 0.62;
     const occ = [];
     const W2L = (x, z) => cityLocal(c, x, z);
     const free = (u, v, r, inside = true) => {
       const [x, z] = cityPt(c, u, v);
       if (u > 0 && v < 0) return false;
-      if (inside && Math.hypot(u, v) + r > c.R - 7) return false;
+      if (inside && Math.hypot(u,v)+r > wallRadius(C,Math.atan2(x-c.x,z-c.z))-(c.id==='messana'||LEGACY_LAYOUT?7:9)) return false;
       if (inside && v + r * 0.6 > coastV - 3 && !c.inland) return false;
       if (Math.abs(u) < r + 5 && v < coastV) return false; // кардо
       if (Math.abs(v) < r + 5) return false; // декуманус
@@ -452,7 +519,11 @@ function genCities(W, rnd, addPoi) {
     }
     const avenue=(type)=>{
       const r=BUILDINGS[type].r;
-      for(const inside of [true,false])for(let d=Fr+r+8;d<c.R+150;d+=4)for(const side of [-1,1])for(const axis of ['cardo','decumanus']){
+      const different=!LEGACY_LAYOUT&&c.id!=='messana';
+      const variants={tyndaris:['decumanus','cardo'],catana:['cardo','decumanus'],syracusae:['decumanus','cardo'],hybla:['decumanus','cardo'],panormus:['cardo','decumanus']};
+      const sides=different&&['catana','hybla','panormus'].includes(c.id)?[1,-1]:[-1,1];
+      const axes=different?variants[c.id]:['cardo','decumanus'];
+      for(const inside of [true,false])for(let d=Fr+r+(different?14:8);d<c.R+150;d+=4)for(const side of sides)for(const axis of axes){
         const rawU=axis==='cardo'?-(r+7):side*d,rawV=axis==='cardo'?side*d:r+7;
         const [rx,rz]=cityPt(c,rawU,rawV),snap=blockSnap(c,rx,rz,cellsOf(type)),[u,v]=cityLocal(c,snap.x,snap.z);
         if(!free(u,v,r,inside))continue;
@@ -575,6 +646,15 @@ function genCities(W, rnd, addPoi) {
         const p = addPoi('spy_post', x, z, { r: 3, city: c.id }); C.spies.push({ poi: p.id, x, z }); n++;
       }
     }
+    if(c.id==='messana'&&!LEGACY_LAYOUT){
+      const previousArena=C.layout.find(b=>b.type==='amphitheatrum');
+      const plan=JSON.parse(JSON.stringify(MESSANA_PLAN));
+      const arena=plan.layout.find(b=>b.type==='amphitheatrum');
+      for(const flat of FLATS)if(previousArena&&Math.hypot(flat.x-previousArena.x,flat.z-previousArena.z)<1){flat.x=arena.x;flat.z=arena.z;}
+      if(C.aqueduct&&AQUEDUCTS.length)AQUEDUCTS[0]=[plan.aqueduct.to,plan.aqueduct.from];
+      plan.streets=plan.streets.filter(s=>!s.arenaGateLink);
+      Object.assign(C,plan);
+    }
     W.cities.push(C);
   }
   W.roads = genRoads(W);
@@ -684,10 +764,10 @@ export function districtAt(x, z) {
     const [u, v] = cityLocal(C, x, z);
     let k = null;
     if (!C.inland && Math.hypot(x - C.hx, z - C.hz) < 72 && d < C.R + 30) k = 'harbor';
-    else if (u > 10 && v < -10 && d < C.R - 8) k = 'center';
+    else if (u > 10 && v < -10 && wallDistance(C,x,z) < -8) k = 'center';
     else if (d < C.R * 0.52) k = 'outer';
-    else if (d < C.R - 5) k = 'outer';
-    else if (d > C.R + 7) k = 'extra';
+    else if (wallDistance(C,x,z) < -5) k = 'outer';
+    else if (wallDistance(C,x,z) > 7) k = 'extra';
     return k ? { city: C.id, C, d: k, u, v } : null;
   }
   return null;
@@ -726,8 +806,8 @@ export function cellFree(C, i, j) {
   const u = (i + 0.5) * CELL, v = (j + 0.5) * CELL, d = Math.hypot(u, v);
   if (Math.abs(u) < 6.5 && d < C.R + 140) return false; // кардо (и дорога от ворот)
   if (Math.abs(v) < 6.5 && d < C.R + 140) return false; // декуманус
-  if (d > C.R - 6 && d < C.R + 8) return false; // стены
   const [x, z] = cityPt(C, u, v);
+  if (Math.abs(wallDistance(C,x,z)) < 8) return false; // стены
   if (terrainHeight(x, z) < 1.1 || waterEdgeDist(x, z) < 3 || roadOverlap(x,z,CELL/2) || portOverlap(x,z,CELL/2,_ports.get(C.id)||[])) return false;
   let L = _muni.get(C.id); if (!L) { L = []; _muni.set(C.id, L); }
   for (const b of L) if (cellOverlaps(x,z,C.ry,CELL,b,BUILDINGS[b.type])) return false;
@@ -752,7 +832,10 @@ export function protectEstates(world,states={},buildings=[]){
 }
 // ---------- Генерация ----------
 // Мир полностью определяется seed: сервер и клиент считают его одинаково.
-export function generateWorld(seed) {
+export function generateWorld(seed, {legacyLayout = false} = {}) {
+  LEGACY_LAYOUT = legacyLayout;
+  CITY_LIST.splice(0,CITY_LIST.length,...CITIES.map(locateCity));
+  rebuildMoles();
   COAST_READY = false;
   const rnd = makeRng(seed);
   const R = (a, b) => a + rnd() * (b - a);
@@ -1001,7 +1084,8 @@ export function generateWorld(seed) {
     }
   }
   connectArenaJunction(W);
-  ROADBEDS=buildRoadbeds(ROADS,terrainHeight);
+  COAST_READY = !LEGACY_LAYOUT;
+  ROADBEDS=buildRoadbeds(ROADS,terrainHeight,{shoulder:LEGACY_LAYOUT?9:64});
   setupWreckDecks(W);
   COAST_READY = true;
   return W;

@@ -22,13 +22,11 @@ export function buildStatic() {
   ST = mk();
   const W = G.world;
   for (const Cy of W.cities || []) {
-    const gh = 5.5 / Cy.R, ad = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-    const n = Math.ceil(Math.PI * 2 * Cy.R / 0.6);
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2; if (Cy.gates.some((g) => Math.abs(ad(a, g.a)) < gh)) continue;
-      const x = Cy.x + Math.sin(a) * Cy.R, z = Cy.z + Math.cos(a) * Cy.R;
-      if (WG.terrainHeight(x, z) <= -0.25 || WG.waterEdgeDist(x, z) <= 3 ) continue; // поперёк мола (на линии стен) существа тоже не проходят — в город только через ворота // над морем и у начала мола стен нет
-      for (let t = -1.4; t <= 1.4; t += 0.7) { const o = idx(Cy.x + Math.sin(a) * (Cy.R + t), Cy.z + Math.cos(a) * (Cy.R + t)); if (o >= 0) SET(ST, o); }
+    const n = Math.ceil(Math.PI * 2 * Cy.R / 0.45);
+    for (let k=0;k<n;k++) {
+      const a=k/n*Math.PI*2,{x,z}=WG.wallPoint(Cy,a);
+      if(WG.nearGate(Cy,x,z)||WG.terrainHeight(x,z)<=-.25||WG.waterEdgeDist(x,z)<=3||WG.onMole(x,z))continue;
+      disc(ST,x,z,1.4);
     }
     if (Cy.aqueduct) { // опоры аркад (через пролёты можно пройти)
       const [fx, fz] = Cy.aqueduct.from, [tx, tz] = Cy.aqueduct.to, L = Math.hypot(tx - fx, tz - fz), m = Math.max(1, Math.round(L / 10));
@@ -107,7 +105,7 @@ export function cityGateBlock(m, b) {
   const W = G.W; if (!W.gates) return null;
   for (const C of G.world.cities || []) {
     const st = W.gates[C.id]; if (!st || !st.closed || st.hp <= 0) continue;
-    if (Math.hypot(b.x - C.x, b.z - C.z) > C.R - 2 || Math.hypot(m.x - C.x, m.z - C.z) < C.R + 1) continue;
+    if (WG.wallDistance(C,b.x,b.z)>-2 || WG.wallDistance(C,m.x,m.z)<1) continue;
     let g = null, bd = 1e9; for (const q of C.gates) { const d = Math.hypot(q.x - m.x, q.z - m.z); if (d < bd) { bd = d; g = q; } }
     if (g) return { city: C.id, g };
   }

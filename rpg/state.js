@@ -1,3 +1,4 @@
+import {migrateTerrain} from './geography.js';
 // Общее состояние сервера RPG, сохранение и утилиты
 import fs from 'fs';
 import path from 'path';
@@ -61,13 +62,21 @@ export function loadAll() {
   let W = null;
   try { W = JSON.parse(fs.readFileSync(WORLD_FILE, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error('Повреждено сохранение мира: ' + e.message); }
   if (!W || !W.seed) W = freshWorld(Math.floor(Math.random() * 1e9));
+  const terrainUpgrade = !!W.buildings?.length && W.terrainRevision !== 1;
   const def = freshWorld(W.seed);
   for (const k of Object.keys(def)) if (W[k] === undefined) W[k] = def[k];
   G.W = W;
   try { G.chars = JSON.parse(fs.readFileSync(CHARS_FILE, 'utf8')) || {}; } catch (e) { if (e.code !== 'ENOENT') throw new Error('Повреждено сохранение персонажей: ' + e.message); G.chars = {}; }
   W.coastKeep ||= W.buildings.filter(b => !b.muni).map(b => [b.x, b.z, (D.BUILDINGS[b.type]?.r || 8)]);
   WG.setCoastalExclusions(W.coastKeep);
+  const previous = terrainUpgrade ? WG.generateWorld(W.seed,{legacyLayout:true}) : null;
   G.world = WG.generateWorld(W.seed);
+  if(previous){
+    migrateTerrain(W,G.chars,previous,G.world);
+    WG.setCoastalExclusions(W.coastKeep);
+    G.world=WG.generateWorld(W.seed);
+  }
+  W.terrainRevision=1;
   for (const n of G.world.nodes) G.nodeById.set(n.id, n);
   for (const c of G.world.chests) { const mv = W.chestPos && W.chestPos[c.id]; if (mv) { c.x = mv.x; c.z = mv.z; } G.chestById.set(c.id, c); }
   for (const b of W.buildings) { uid = Math.max(uid, (b.id | 0) + 1); for (const it of b.items || []) uid = Math.max(uid, (it.uid | 0) + 1); }

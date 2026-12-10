@@ -1,3 +1,4 @@
+import {shipThumbnail,shipOverview,filterFleet,shipFolds,shipFold,foldShipBody} from './ship-cards.js';
 import { initLoginCode, rememberedLogin } from './login.js';
 import { overlaps } from './footprints.js';
 import { baseSalePrice, purchasePrice } from './pricing.js';
@@ -23,7 +24,8 @@ const setHTML=(el,h)=>{
   if(MB_PRE&&el.id==='mbody')h=MB_PRE+h;
   if(el._h===h)return;
   const arena=el.id==='mbody'&&cur?.kind==='bld'&&S.blds.find(b=>b.id===cur.id)?.type==='amphitheatrum';
-  const context=arena?`${cur.id}:${cur.tab}`:null,keep=arena&&el._arenaContext===context;
+  const shipPanel=el.id==='mbody'&&(h.includes('ship-panel')||h.includes('fleet-ship'));
+  const context=(arena||shipPanel)?`${cur?.kind}:${cur?.id}:${cur?.key}:${cur?.tab}`:null,keep=!!context&&el._arenaContext===context;
   if(keep&&modalPointerDown)return; // A timer update must not replace a button between pointer-down and click.
   const values=keep?[...el.querySelectorAll('input[id],textarea[id],select[id]')].map(n=>({id:n.id,value:n.value,checked:n.checked})):[];
   const active=keep&&el.contains(document.activeElement)?document.activeElement:null;
@@ -38,6 +40,22 @@ const resName = (k) => RES[k] ? `${resIco(k)} ${RES[k].name}` : k;
 const gearName = (it) => it ? `<span class="q${it.q || 0}">${GEAR[it.k] ? GEAR[it.k].name : it.k}${it.q ? ` · ${QUALITY[it.q].name}` : ''}</span>` : '<span class="muted">—</span>';
 const costHtml = (cost, have = {}) => Object.entries(cost).map(([k, n]) => `<span class="${(have[k] || 0) >= n ? 'ok' : 'no'}" style="white-space:nowrap">${resName(k)} ${n}</span>`).join(' · ');
 const SLOT_NAMES = { weapon: 'Оружие', offhand: 'Щит', head: 'Шлем', body: 'Доспех', legs: 'Ноги' };
+
+let fleetQuery='';
+$('mbody').addEventListener('toggle',event=>{
+  const d=event.target;if(!d.matches?.('details[data-ship-fold]'))return;
+  const key=d.dataset.shipFold;if(shipFolds.get(key)===d.open)return;
+  shipFolds.set(key,d.open);if(d.classList.contains('fleet-ship'))render();
+},true);
+$('mbody').addEventListener('input',event=>{
+  if(!event.target.matches('[data-fleet-search]'))return;
+  fleetQuery=event.target.value;render();
+});
+function fleetCard(s){
+  const key='fleet:'+s.id,body=shipFolds.get(key)?shipCardHtml(s):'';
+  return shipFold(key,shipOverview(s),body,false,'fleet-ship');
+}
+function fleetTools(){return `<div class="fleet-tools ship-panel"><input id="fleetSearch" data-fleet-search value="${esc(fleetQuery)}" placeholder="Найти по имени или типу корабля" aria-label="Поиск корабля"><button class="btn sm alt" data-a="shipFoldAll">Свернуть все</button></div>`;}
 
 // ---------- Старт ----------
 export function initStart(onJoin) {
@@ -218,6 +236,7 @@ $('mbody').addEventListener('click', (e) => {
     case 'crateLoad': net({ type: 'crateLoad', sid: Number(d.sid) }); break;
     case 'crateUnload': net({ type: 'crateUnload', sid: Number(d.sid), i: Number(d.i) }); break;
     case 'crateSell': net({ type: 'crateSell', tid: d.tid, sid: d.sid != null ? Number(d.sid) : undefined, i: d.i != null ? Number(d.i) : undefined }); break;
+    case 'shipFoldAll': for(const ship of S.world.ships)shipFolds.set('fleet:'+ship.id,false); render(); break;
     case 'shipRepair': net({ type: 'shipRepair', sid: Number(d.sid) }); break;
     case 'shipUp': net({ type: 'shipUp', sid: Number(d.sid), k: d.k }); break;
     case 'shipArcher': net({ type: 'shipArcher', sid: Number(d.sid), slave: Number(d.slave), on: d.on === '1' }); break;
@@ -340,7 +359,7 @@ function renderArmy() {
       <h3 class="sec">Военные звания</h3>` + MR.map((r, i) => `<div class="row" style="${i === mi ? 'color:var(--gold2)' : ''}"><span class="grow">${r.name}</span><span class="muted">от ${r.pts} заслуг · отрядов: ${r.squads}</span></div>`).join(''));
     return;
   }
-  if (cur.tab === 'fleet') { const war = w.ships.filter((s) => s.owner === c.id && SHIPS[s.type].ram); setHTML($('mbody'), `<div class="card"><div class="muted">Боевым кораблём управляет один — тот, кто у руля. Улучшения: обшивка, паруса и вёсла (рабы-гребцы), таран; на позиции лучников сажают рабов. Для торговых путей военные корабли — охрана от пиратов.</div></div>` + (war.map((s) => shipCardHtml(s, true)).join('<hr class="sep">') || '<div class="muted">Боевых кораблей нет (либурна, трирема, квадрирема, пентера — на верфи).</div>')); return; }
+  if (cur.tab === 'fleet') { const war = w.ships.filter((s) => s.owner === c.id && SHIPS[s.type].ram); setHTML($('mbody'), `<div class="card"><div class="muted">Боевым кораблём управляет один — тот, кто у руля. Улучшения: обшивка, паруса и вёсла (рабы-гребцы), таран; на позиции лучников сажают рабов. Для торговых путей военные корабли — охрана от пиратов.</div></div>` + fleetTools() + (filterFleet(war,fleetQuery).map(fleetCard).join('') || '<div class="muted">Боевых кораблей нет (либурна, трирема, квадрирема, пентера — на верфи).</div>')); return; }
   if (cur.tab === 'guard') {
     const G2 = A.guard, mine = S.blds.filter((b) => b.owner === c.id && b.built && !BUILDINGS[b.type].road);
     const ord = (m, t) => `<button class="btn sm ${G2 && G2.mode === m ? 'good' : ''}" data-a="guardOrd" data-m="${m}">${t}</button>`;
@@ -372,7 +391,7 @@ function renderEcon() {
         : `<div class="row"><span class="nm" style="width:120px">Повозки</span><span class="grow">${r.wagons} × ${4} ящ.</span><button class="btn sm alt" data-a="routeWagons" data-rid="${r.id}" data-n="${r.wagons - 1}">−</button><button class="btn sm" data-a="routeWagons" data-rid="${r.id}" data-n="${r.wagons + 1}" title="${160} ден.">+ (160 ден.)</button></div><div class="row"><span class="nm" style="width:120px">Охрана</span><span class="grow">${r.guards} вольных людей (6 ден. за рейс каждый)</span><button class="btn sm alt" data-a="routeGuards" data-rid="${r.id}" data-n="${r.guards - 1}">−</button><button class="btn sm" data-a="routeGuards" data-rid="${r.id}" data-n="${r.guards + 1}">+</button></div>`;
       return `<div class="card"><div class="t">${kind === 'sea' ? '⛵' : '🐂'} → ${esc(r.destName)} <span class="tag">${ST[r.state] || r.state}${r.load ? ` · ${r.load} ящ.` : ''}</span> <span class="tag">${r.on ? 'работает' : 'остановлен'}</span></div>
         <div class="muted">Вместимость: ${r.cap} ящ. · охрана: ${r.guardsEff} · рейсов ${r.trips} · выручка ${r.earned} ден. · потеряно ${r.lost} ящ.</div>${comp}
-        <div class="row"><span class="nm" style="width:120px">Груз</span><select data-a2="routeCargo" data-rid="${r.id}">${crateOpts(r.cargo)}</select><span class="grow"></span><button class="btn sm ${r.on ? 'alt' : 'good'}" data-a="routeToggle" data-rid="${r.id}">${r.on ? 'Остановить' : 'Запустить'}</button><button class="btn sm alt" data-a="routeDel" data-rid="${r.id}">Закрыть путь</button></div></div>`;
+        ${r.needsRepath?'<div class="muted">Берега и дороги изменились. Недоставленные ящики возвращены на торговый пост. Нажмите «Запустить», чтобы пересчитать путь.</div>':''}<div class="row"><span class="nm" style="width:120px">Груз</span><select data-a2="routeCargo" data-rid="${r.id}">${crateOpts(r.cargo)}</select><span class="grow"></span><button class="btn sm ${r.on ? 'alt' : 'good'}" data-a="routeToggle" data-rid="${r.id}">${r.on ? 'Остановить' : 'Запустить'}</button><button class="btn sm alt" data-a="routeDel" data-rid="${r.id}">Закрыть путь</button></div></div>`;
     }).join('') || `<div class="muted">Путей пока нет.</div>`;
     const kp = posts.filter((b) => b.type === (kind === 'sea' ? 'emporium' : 'statio'));
     const dests = (c.dests && c.dests[kind]) || [];
@@ -1119,7 +1138,7 @@ function portPanel(b) {
   if (cur.tab === 'catch' && c.tunaCarry){setHTML($('mbody'),`<div class="card"><h3>Свежий тунец: ${c.tunaCarry.kg} кг</h3><p>Улов принесён с баркаса. Покупатель платит ${Math.round(c.tunaCarry.kg*.9*D.derived(c).sell)} денариев.</p><button class="btn good" data-a="tunaSell" data-bid="${b.id}" ${S.ship?'disabled':''}>Продать принесённого тунца</button></div>`);return;}
   if (cur.tab === 'catch') { const fish = Object.entries(c.bag).filter(([k, n]) => RES[k] && RES[k].fish && n >= 1); const moored = w.ships.filter((s) => s.owner === c.id && s.berth && s.berth.startsWith('b' + b.id + ':')); const hold = moored.flatMap((s) => Object.entries(s.cargo || {}).filter(([k, n]) => RES[k] && RES[k].fish && n >= 1));
     setHTML($('mbody'), `<div class="card"><div class="muted">Рыбаки гавани берут свежий улов прямо с причала — дороже скупщика (×1.15). Пришвартуйте баркас или лодку (G у руля) и сдайте рыбу из трюма или из сумки. Гарпунного тунца сначала выгрузите с баркаса (G → Корабль → Взять тунца), затем принесите сюда в руках.</div></div><h3 class="sec">В сумке</h3>${fish.map(([k, n]) => `<div class="row"><span class="grow">${resName(k)} ×${Math.floor(n)}</span></div>`).join('') || '<div class="muted">Рыбы нет.</div>'}<h3 class="sec">В трюме пришвартованных кораблей</h3>${hold.map(([k, n]) => `<div class="row"><span class="grow">${resName(k)} ×${Math.floor(n)}</span></div>`).join('') || '<div class="muted">Пусто.</div>'}<div style="margin-top:8px"><button class="btn good" data-a="sellCatch" data-bid="${b.id}" ${fish.length || hold.length ? '' : 'disabled'}>Сдать весь улов</button></div>`); return; }
-  if (cur.tab === 'ships') setHTML($('mbody'), Object.entries(SHIPS).map(([k, s]) => `<div class="card"><div class="row" style="border:0"><span class="grow t">${s.name}</span><span class="nm muted">скорость ${s.speed}, мест ${s.seats}, трюм ${s.cargo}, прочность ${s.hp}${s.ram ? ', таран' : ''}</span></div><div class="muted">${s.desc}</div><div class="row" style="border:0"><span class="grow" style="font-size:12px">${costHtml(s.cost, c.bag)}${s.rank ? ` · звание «${RANKS[s.rank].name}»` : ''}</span><button class="btn sm" data-a="shipBuild" data-st="${k}" ${(s.rank || 0) > c.rank ? 'disabled' : ''}>Построить</button></div></div>`).join(''));
+  if (cur.tab === 'ships') setHTML($('mbody'), Object.entries(SHIPS).map(([k, s]) => shipFold('catalog:'+k,`${shipThumbnail(k)}<span class="ship-identity"><strong>${s.name}</strong><small>Скорость ${s.speed} · трюм ${s.cargo} · мест ${s.seats}</small></span><span class="ship-chevron">⌄</span>`,`<div class="card"><div class="row" style="border:0"><span class="grow t">${s.name}</span><span class="nm muted">скорость ${s.speed}, мест ${s.seats}, трюм ${s.cargo}, прочность ${s.hp}${s.ram ? ', таран' : ''}</span></div><div class="muted">${s.desc}</div><div class="row" style="border:0"><span class="grow" style="font-size:12px">${costHtml(s.cost, c.bag)}${s.rank ? ` · звание «${RANKS[s.rank].name}»` : ''}</span><button class="btn sm" data-a="shipBuild" data-st="${k}" ${(s.rank || 0) > c.rank ? 'disabled' : ''}>Построить</button></div></div>`,false,'fleet-ship ship-catalogue')).join(''));
   else setHTML($('mbody'), shipsList());
 }
 function shipsList() { return myShipsHtml(); }
@@ -1178,24 +1197,24 @@ function shipCardHtml(s, full = true) {
   if (s.route) saleProblems.push('Остановите торговый путь');
   const saleDisabled=saleProblems.length?'disabled title="'+esc(saleProblems.join('. '))+'"':'';
   const crates = (s.crates || []).map((k, i) => `<div class="row"><span class="grow">📦 ${crateName(k)}</span>${!c.carry && access ? `<button class="btn sm alt" data-a="crateUnload" data-sid="${s.id}" data-i="${i}">Взять в руки</button>` : ''}</div>`).join('') || '<div class="muted">Ящиков на борту нет.</div>';
-  let html = `<div class="card"><div class="t">${esc(s.name)} <span class="muted">· ${def.name}</span></div><div class="stat"><span>Прочность</span><span>${s.hp}/${s.maxHp}</span></div><div class="stat"><span>Ящики</span><span>${(s.crates || []).length} / ${def.crates}</span></div>${s.berth ? '<div class="muted">⚓ стоит у причала</div>' : ''}</div>
+  let html = `<div class="card"><div class="ship-heading">${shipThumbnail(s.type)}<div class="t">${esc(s.name)} <span class="muted">· ${def.name}</span></div></div><div class="stat"><span>Прочность</span><span>${s.hp}/${s.maxHp}</span></div><div class="stat"><span>Ящики</span><span>${(s.crates || []).length} / ${def.crates}</span></div>${s.berth ? '<div class="muted">⚓ стоит у причала</div>' : ''}</div>
     <h3 class="sec">Ящики на борту</h3>${crates}${c.carry && access ? `<button class="btn sm" data-a="crateLoad" data-sid="${s.id}" style="margin-top:6px">Погрузить ящик из рук (${crateName(c.carry)})</button>` : ''}`;
   if(s.type==='barca')html+=`<div class="card"><h3>Носовой гарпун и два места улова</h3><p>На борту: H — гарпун, ЛКМ — выстрел, Пробел — тянуть; отпускайте во время рывков. Для выгрузки сойдите на берег рядом с баркасом.</p>${[0,1].map(i=>`<div class="row"><span class="grow">${i===0?'Левый':'Правый'} борт: ${s.tunaHold?.[i]?`тунец ${s.tunaHold[i].kg} кг`:'свободно'}</span>${mine&&s.tunaHold?.[i]?`<button class="btn sm" data-a="tunaUnload" data-sid="${s.id}" data-slot="${i}" ${S.ship||c.tunaCarry||c.carry?'disabled':''}>Взять тунца</button>`:mine&&c.tunaCarry?`<button class="btn sm" data-a="tunaLoad" data-sid="${s.id}" data-slot="${i}">Вернуть на борт</button>`:''}</div>`).join('')}${c.tunaCarry?`<p>В руках: тунец ${c.tunaCarry.kg} кг. Несите к гавани → Рыбный причал.</p>`:''}</div>`;
   if (!mine && s.forSale) html += `<div class="row"><span class="grow">⚖ Продаётся владельцем за <b>${s.forSale}</b> ден.</span><button class="btn sm good" data-a="shipBuy" data-sid="${s.id}">Купить</button></div>`;
-  if (!full || !mine) return html;
+  if (!full || !mine) return foldShipBody(html,s.id);
   html += `<h3 class="sec">Продать или передать</h3>${saleProblems.length?`<div class="muted">Для продажи: ${saleProblems.map(esc).join(' · ')}</div>`:''}<div class="row"><span class="grow muted">Риму — в римской гавани у причала: продажа за 55% стоимости материалов или безвозмездный дар (большое одобрение Рима). Другим гражданам — выставьте цену, покупатель подойдёт и купит.</span></div><div class="row"><button class="btn sm" data-a="shipRome" data-sid="${s.id}" ${saleDisabled}>Продать Риму</button><button class="btn sm good" data-a="shipRome" data-sid="${s.id}" data-gift="1" ${saleDisabled}>Подарить Республике</button><input id="sale_${s.id}" class="num" value="${s.forSale || 1000}"><button class="btn sm alt" data-a="shipForSale" data-sid="${s.id}">${s.forSale ? 'Изменить цену' : 'Выставить на продажу'}</button>${s.forSale ? `<button class="btn sm alt" data-a="shipForSale" data-sid="${s.id}" data-off="1">Снять</button>` : ''}</div>`;
   const myArch = (S.world.slaves || []).filter((x) => x.ship === s.id), free = (S.world.slaves || []).filter((x) => !x.ship && !x.bld);
   html += `<h3 class="sec">Лучники на борту (${myArch.length}/${def.archers})</h3>` + (myArch.map((x) => `<div class="row"><span class="grow">🏹 ${esc(x.name)} <span class="muted">${esc(x.origin || '')}</span></span><button class="btn sm alt" data-a="shipArcher" data-sid="${s.id}" data-slave="${x.id}" data-on="0">Снять</button></div>`).join('') || '<div class="muted">Никого. Лучники-рабы сами стреляют по пиратам и врагам в 45 м.</div>')
     + (myArch.length < def.archers ? free.map((x) => `<div class="row"><span class="grow muted">${esc(x.name)} — свободен</span><button class="btn sm" data-a="shipArcher" data-sid="${s.id}" data-slave="${x.id}" data-on="1">Поставить лучником</button></div>`).join('') : '');
   html += `<h3 class="sec">Улучшения (в Гавани)</h3>` + Object.entries(D.SHIP_UP).filter(([k]) => k !== 'ram' || def.ram).map(([k, u]) => { const lv = (s.up || {})[k] || 0; return `<div class="row"><span class="nm" style="width:210px">${u.name}</span><span style="width:70px;color:var(--gold2)">${'●'.repeat(lv)}<span class="muted">${'○'.repeat(u.max - lv)}</span></span><span class="grow muted">${u.desc}</span>${lv < u.max ? `<span class="nm" style="font-size:12px">${costHtml(u.cost(lv + 1), c.bag)}</span><button class="btn sm" data-a="shipUp" data-sid="${s.id}" data-k="${k}">Улучшить</button>` : '<span class="tag">макс.</span>'}</div>`; }).join('');
   if (s.hp < s.maxHp) html += `<h3 class="sec">Ремонт</h3><div class="row"><span class="grow muted">У Гавани: доски и лён по размеру повреждений.</span><button class="btn sm" data-a="shipRepair" data-sid="${s.id}">Починить</button></div>`;
-  return html;
+  return foldShipBody(html,s.id);
 }
 function myShipsHtml() {
   const c = S.char, w = S.world, mine = w.ships.filter((s) => s.owner === c.id), sunk = c.sunk || [];
-  const live = mine.map((s) => shipCardHtml(s)).join('<hr class="sep">') || '<div class="muted">Своих кораблей нет. Их строят на Верфи в Гавани.</div>';
-  const dead = sunk.map((k) => { const def = SHIPS[k.type], cost = Object.fromEntries(Object.entries(def.cost).map(([a, n]) => [a, Math.ceil(n * 0.4)])); return `<div class="row"><span class="grow">🌊 ${esc(k.name)} <span class="muted">· ${def.name} — затонул</span></span><span class="nm" style="font-size:12px">${costHtml(cost, c.bag)}</span><button class="btn sm" data-a="shipRepair" data-sid="${k.id}">Поднять и починить</button><button class="btn sm alt" data-a="shipScrap" data-sid="${k.id}">Списать остов</button></div>`; }).join('');
-  return `<div class="card"><div class="t">Кораблей: ${mine.length} / ${D.shipLimit(c)}</div><div class="muted">Ящики: лодка — 2, торговая корбита — 10, военные — 4. Лоскуты чертежа квадриремы: ${c.quadScraps || 0}/4.</div></div><div class="muted">Затонувшие остовы не занимают места активного флота.</div>${live}${dead ? `<h3 class="sec">Затонувшие (поднимают на Верфи в Гавани за 40% стоимости)</h3>${dead}` : ''}`;
+  const live = filterFleet(mine,fleetQuery).map(fleetCard).join('') || `<div class="fleet-empty muted">${mine.length?'По запросу кораблей не найдено.':'Своих кораблей нет. Их строят на Верфи в Гавани.'}</div>`;
+  const dead = sunk.map((k) => { const def = SHIPS[k.type], cost = Object.fromEntries(Object.entries(def.cost).map(([a, n]) => [a, Math.ceil(n * 0.4)])); return `<div class="row">${shipThumbnail(k.type)}<span class="grow">🌊 ${esc(k.name)} <span class="muted">· ${def.name} — затонул</span></span><span class="nm" style="font-size:12px">${costHtml(cost, c.bag)}</span><button class="btn sm" data-a="shipRepair" data-sid="${k.id}">Поднять и починить</button><button class="btn sm alt" data-a="shipScrap" data-sid="${k.id}">Списать остов</button></div>`; }).join('');
+  return `<div class="card"><div class="t">Кораблей: ${mine.length} / ${D.shipLimit(c)}</div><div class="muted">Ящики: лодка — 2, торговая корбита — 10, военные — 4. Лоскуты чертежа квадриремы: ${c.quadScraps || 0}/4.</div></div><div class="muted">Затонувшие остовы не занимают места активного флота.</div>${fleetTools()}${live}${dead ? shipFold('wrecks','Затонувшие: '+sunk.length,dead) : ''}`;
 }
 // ---------- Торговая гильдия ----------
 $('tradeBtn').onclick=()=>open('guide');
@@ -1422,7 +1441,10 @@ function drawMap(ctx, W2, H2, cx, cz, span, mini) {
   if (lay('cities') && S.W && S.W.cities) for (const C of S.W.cities) {
     const own = (w && w.cityState && w.cityState[C.id] ? w.cityState[C.id].owner : C.owner), rome = own === 'rome';
     ctx.strokeStyle = rome ? 'rgba(255,220,120,.95)' : 'rgba(255,110,90,.95)'; ctx.fillStyle = rome ? 'rgba(255,220,120,.18)' : 'rgba(255,110,90,.18)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(toX(C.x), toY(C.z), Math.max(4, C.R * s), 0, 6.28); ctx.fill(); ctx.stroke(); ctx.lineWidth = 1;
+    ctx.beginPath();
+    if(C.id==='messana'||C.R*s<4)ctx.arc(toX(C.x),toY(C.z),Math.max(4,C.R*s),0,Math.PI*2);
+    else{for(let i=0;i<64;i++){const p=WG.wallPoint(C,i/64*Math.PI*2);if(i)ctx.lineTo(toX(p.x),toY(p.z));else ctx.moveTo(toX(p.x),toY(p.z));}ctx.closePath();}
+    ctx.fill(); ctx.stroke(); ctx.lineWidth = 1;
     if (!mini || span < 1500) { ctx.fillStyle = rome ? '#ffe9a8' : '#ffb0a0'; ctx.font = `bold ${mini ? 11 : 14}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(C.name, toX(C.x), toY(C.z) - Math.max(6, C.R * s) - 8); }
   }
   // постройки

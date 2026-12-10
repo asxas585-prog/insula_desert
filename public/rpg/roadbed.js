@@ -20,5 +20,12 @@ export function buildRoadbeds(roads,height,{maxGrade=.12,width=3,shoulder=9}={})
   }
  }
  function at(x,z){let best=null,dist=shoulder;for(const s of grid.get(key(x,z))||[]){const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z,t=Math.max(0,Math.min(1,((x-s.a.x)*dx+(z-s.a.z)*dz)/(dx*dx+dz*dz||1))),d=Math.hypot(x-s.a.x-dx*t,z-s.a.z-dz*t);if(d<dist){dist=d;best={y:s.a.y+(s.b.y-s.a.y)*t,d,road:s.road};}}return best;}
- return{at,sections,terrain(x,z,natural){if(natural<.6)return natural;const p=at(x,z);if(!p)return natural;const q=Math.max(0,Math.min(1,(p.d-width)/(shoulder-width))),blend=q*q*(3-2*q);return p.y*(1-blend)+natural*blend;}};
+ return{at,sections,terrain(x,z,natural){if(natural<.6)return natural;const p=at(x,z);if(!p)return natural;const q=Math.max(0,Math.min(1,(p.d-width)/(shoulder-width))),blend=q*q*(3-2*q);let result=p.y*(1-blend)+natural*blend;
+   if(shoulder>12&&natural>p.y){
+    // Remove narrow residual ridges beside a cut, then rejoin the wider hillside.
+    const cap=p.y+Math.max(0,p.d-width)*.35;
+    const t=Math.max(0,Math.min(1,(p.d-shoulder*.65)/(shoulder*.35))),fade=t*t*(3-2*t);
+    result=Math.min(result,cap*(1-fade)+natural*fade);
+   }
+   return result;}};
 }

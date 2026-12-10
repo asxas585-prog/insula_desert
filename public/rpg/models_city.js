@@ -625,7 +625,7 @@ export function makeAqueductSpan(len = 10, h = 8) {
 // ======================================================================
 // 10. Кольцо городских стен
 // ======================================================================
-export function makeCityWalls(R, gates = [], keep = () => true, flag = null) {
+export function makeCityWalls(R, gates = [], keep = () => true, flag = null, radiusAt = () => R) {
   const g = newRoot('walls', { R, gates: [...gates] });
   g.name = 'walls';
   const WH = 6, T = 2, TS = 6.5, TH = 9.5, GW = 8, DEEP = 4;
@@ -635,8 +635,8 @@ export function makeCityWalls(R, gates = [], keep = () => true, flag = null) {
   const gh = GW / 2 / R;
   const near = (a, w) => gates.some((ga) => Math.abs(ad(a, ga)) < w);
   const piece = (a0, a1) => {
-    const x0 = Math.sin(a0) * R, z0 = Math.cos(a0) * R, x1 = Math.sin(a1) * R, z1 = Math.cos(a1) * R;
-    const len = Math.hypot(x1 - x0, z1 - z0) + 0.3, am = (a0 + a1) / 2, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const r0=radiusAt(a0),r1=radiusAt(a1),x0 = Math.sin(a0)*r0,z0 = Math.cos(a0)*r0,x1 = Math.sin(a1)*r1,z1 = Math.cos(a1)*r1;
+    const len = Math.hypot(x1 - x0, z1 - z0) + 0.3, am = Math.atan2(z0-z1,x1-x0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const s = grp(g, cx, 0, cz, 0, am, 0); s.userData.wallPart = 'wall';
     P(s, tbox(len, WH + DEEP, T), wm, 0, (WH - DEEP) / 2, 0);
     P(s, box(len + 0.02, 0.22, T + 0.3), cap, 0, WH - 0.5, 0);
@@ -660,7 +660,7 @@ export function makeCityWalls(R, gates = [], keep = () => true, flag = null) {
   }
   // башни через ~40 м
   const te = Math.max(2, Math.round(40 / (R * step)));
-  const tower = (a, rr = R + 0.6) => {
+  const tower = (a, rr = radiusAt(a) + 0.6) => {
     const x = Math.sin(a) * rr, z = Math.cos(a) * rr, t = grp(g, x, 0, z, 0, a, 0); t.userData.wallPart = 'tower';
     P(t, tbox(TS, TH + DEEP, TS), wm, 0, (TH - DEEP) / 2, 0);
     P(t, box(TS + 0.4, 0.3, TS + 0.4), cap, 0, TH - 0.15, 0);
@@ -673,7 +673,7 @@ export function makeCityWalls(R, gates = [], keep = () => true, flag = null) {
   for (let i = 0; i < N; i += te) { const a = i * step; if (near(a, (GW / 2 + TS + 6) / R) || !keep(a)) continue; tower(a); }
   // ворота: две башни и арочный проезд 8 м
   for (const ga of gates) {
-    const cx = Math.sin(ga) * R, cz = Math.cos(ga) * R, gg = grp(g, cx, 0, cz, 0, ga, 0); gg.userData.wallPart = 'gate';
+    const cx = Math.sin(ga) * radiusAt(ga), cz = Math.cos(ga) * radiusAt(ga), gg = grp(g, cx, 0, cz, 0, ga, 0); gg.userData.wallPart = 'gate';
     const off = GW / 2 + TS / 2;
     for (const sx of [-1, 1]) {
       P(gg, tbox(TS, TH + 1 + DEEP, TS), wm, sx * off, (TH + 1 - DEEP) / 2, 0.6);

@@ -336,9 +336,9 @@ function buildCities() {
     for(const junction of C.junctions||[])if(MC.makeStreetJunction)add(MC.makeStreetJunction(junction),junction.x,WG.terrainHeight(junction.x,junction.z)+.01,junction.z,0);
     // стены с воротами (над морем стен нет)
     if (MC.makeCityWalls) {
-      const keep = (a) => { const x = C.x + Math.sin(a) * C.R, z = C.z + Math.cos(a) * C.R; return WG.terrainHeight(x, z) > -0.25 && WG.waterEdgeDist(x, z) > 3 && !WG.onMole(x, z); }; // стена доходит до кромки воды (берегом в обход ворот не пройти); у начала мола стены нет — на мол заходят с берега
+      const keep = (a) => { const {x,z}=WG.wallPoint(C,a); return WG.terrainHeight(x, z) > -0.25 && WG.waterEdgeDist(x, z) > 3 && !WG.onMole(x, z); }; // стена доходит до кромки воды (берегом в обход ворот не пройти); у начала мола стены нет — на мол заходят с берега
       const rom = C.owner === 'rome' || (S.world && S.world.cityState && S.world.cityState[C.id] && S.world.cityState[C.id].owner === 'rome');
-      const wl = MC.makeCityWalls(C.R, C.gates.map((g) => g.a), keep, rom ? null : MC.makePunicBanner);
+      const wl = MC.makeCityWalls(C.R, C.gates.map((g) => g.a), keep, rom ? null : MC.makePunicBanner, a => WG.wallRadius(C,a));
       // каждый кусок стены, башня и ворота стоят на земле под собой
       // соседние куски — почти на одной высоте (без «ступенек» на холм): опускаем выступающие, фундамент уходит в землю
       const parts = []; wl.traverse((ch) => { if (!ch.userData || !ch.userData.wallPart) return; const wx = C.x + ch.position.x, wz = C.z + ch.position.z; let h = 1e9; for (const [ox, oz] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) h = Math.min(h, WG.terrainHeight(wx + ox, wz + oz)); parts.push({ ch, a: Math.atan2(ch.position.x, ch.position.z), raw: h, h }); });

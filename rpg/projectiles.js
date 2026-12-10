@@ -16,7 +16,13 @@ export function prepareProjectileObstacles(){
 }
 export function projectileBlocked(x,y,z){
  for(const b of grid.get(key(x,z))||[]){if(y<b.base||y>b.top)continue;const dx=x-b.x,dz=z-b.z;if(b.round?Math.hypot(dx,dz)<b.hw:Math.abs(dx*b.c-dz*b.s)<b.hw&&Math.abs(dx*b.s+dz*b.c)<b.hd)return true;}
- // City wall ring, with the same open gate spans as navigation. Sea sections have no wall.
- for(const C of G.world.cities||[]){if(Math.abs(Math.hypot(x-C.x,z-C.z)-C.R)>1.5)continue;const h=WG.terrainHeight(x,z);if(h<0||y<h||y>h+8)continue;const a=Math.atan2(x-C.x,z-C.z),gate=C.gates?.find(g=>Math.abs(Math.atan2(Math.sin(a-g.a),Math.cos(a-g.a)))<5.5/C.R);if(!gate||G.W.gates?.[C.id]?.closed)return true;}
+ // The same non-circular contour and open gate spans as navigation and meshes.
+ for(const C of G.world.cities||[]){
+  if(Math.abs(WG.wallDistance(C,x,z))>1.5)continue;
+  const h=WG.terrainHeight(x,z);
+  if(h<0||y<h||y>h+8||WG.waterEdgeDist(x,z)<=3||WG.onMole(x,z))continue;
+  if(!WG.nearGate(C,x,z)||G.W.gates?.[C.id]?.closed)return true;
+ }
+
  return false;
 }
